@@ -148,7 +148,7 @@ test("40-player projection fits 1080p, is read-only for spectators and follows t
       ),
   ).toBeTruthy();
   await expect(page.locator(".projection-ratings").first()).toContainText(
-    "İTÜ",
+    "ELO",
   );
   await expect(page.locator(".projection-name").first()).toHaveCSS(
     "font-weight",

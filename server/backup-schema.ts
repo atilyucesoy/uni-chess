@@ -3,6 +3,7 @@ import { policySchema } from "./domain.js";
 const result = z
   .enum(["1-0", "0-1", "1/2", "+-", "-+", "--", "bye", "absent"])
   .nullable();
+const legResult = z.enum(["1-0", "0-1", "1/2", "+-", "-+", "--"]).nullable();
 const rating = z.number().int().min(100).max(3500).nullable();
 const officialType = z.enum(["ELO", "UKD"]);
 export const backupSchema = z
@@ -54,7 +55,17 @@ export const backupSchema = z
           name: z.string(),
           date: z.iso.date(),
           semester: z.string(),
-          roundsPlanned: z.number().int().min(1).max(15),
+          format: z.enum(["swiss", "knockout"]).optional(),
+          knockout: z
+            .object({
+              style: z.enum(["single", "double"]),
+              matchFormat: z.enum(["single-game", "two-game"]),
+              thirdPlaceMatch: z.boolean(),
+              targetSize: z.number().int().min(2).max(256).optional(),
+              bracketSize: z.number().int().nonnegative(),
+            })
+            .optional(),
+          roundsPlanned: z.number().int().min(1).max(20),
           timeControl: z.string(),
           variant: z.string().optional(),
           countsPoints: z.boolean(),
@@ -67,7 +78,7 @@ export const backupSchema = z
               official: rating,
               officialType,
               itu: rating,
-              seed: z.number().int().min(100).max(3500),
+              seed: z.number().int().min(0).max(3500),
               number: z.number().int().nonnegative(),
               withdrawn: z.boolean(),
               joinedRound: z.number().int().min(1).max(15).optional(),
@@ -76,6 +87,7 @@ export const backupSchema = z
           rounds: z.array(
             z.object({
               number: z.number().int().positive(),
+              label: z.string().optional(),
               engine: z.string(),
               trf: z.string(),
               games: z.array(
@@ -84,6 +96,28 @@ export const backupSchema = z
                   white: z.string(),
                   black: z.string().nullable(),
                   result,
+                  matchId: z.string().optional(),
+                  bracket: z
+                    .enum(["winners", "losers", "final", "reset", "third"])
+                    .optional(),
+                  slotA: z.number().int().positive().optional(),
+                  slotB: z.number().int().positive().optional(),
+                  legs: z
+                    .array(
+                      z.object({
+                        white: z.string(),
+                        black: z.string(),
+                        result: legResult,
+                      }),
+                    )
+                    .optional(),
+                  tiebreak: z
+                    .object({
+                      winner: z.string(),
+                      kind: z.enum(["armageddon", "tiebreak"]),
+                    })
+                    .nullable()
+                    .optional(),
                 }),
               ),
             }),
@@ -156,7 +190,12 @@ export const backupSchema = z
             (g) =>
               !entries.has(g.white) ||
               (g.black !== null && !entries.has(g.black)) ||
-              (t.status === "finished" && !g.result),
+              (t.status === "finished" && !g.result) ||
+              (g.legs?.some(
+                (l) => !entries.has(l.white) || !entries.has(l.black),
+              ) ??
+                false) ||
+              (g.tiebreak != null && !entries.has(g.tiebreak.winner)),
           )
         )
           ctx.addIssue({ code: "custom", message: "Invalid game records" });

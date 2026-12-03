@@ -15,7 +15,12 @@ import {
 } from "./auth.js";
 import { applyAction } from "./domain.js";
 import { toTrf, ENGINE_VERSION, enginePath, verifyEngine } from "./engine.js";
-import { emptyState, type Manager, type State } from "../shared/types.js";
+import {
+  emptyState,
+  tournamentFormat,
+  type Manager,
+  type State,
+} from "../shared/types.js";
 import { migrateState } from "../shared/migrate.js";
 import {
   developerModeEnabled,
@@ -527,6 +532,12 @@ app.get("/api/tournaments/:id/trf", async (req, res) => {
   const t = state.tournaments.find((t) => t.id === req.params.id);
   if (!t) {
     res.status(404).json({ error: "Turnuva bulunamadı." });
+    return;
+  }
+  if (tournamentFormat(t) === "knockout") {
+    res.status(400).json({
+      error: "TRF dışa aktarma yalnız İsviçre sistemi turnuvaları için kullanılabilir.",
+    });
     return;
   }
   res.attachment(`itu-${t.date}.trf`).type("text/plain").send(toTrf(t));

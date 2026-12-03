@@ -50,18 +50,38 @@ import {
   DEFAULT_POLICY,
   F1,
   effectiveRating,
+  tournamentFormat,
   type PublicState,
   type SessionUser,
   type Tournament,
+  type TournamentFormat,
+  type KnockoutStyle,
+  type MatchFormat,
   type Player,
   type Result,
   suggestedSemester,
 } from "../shared/types";
 import { standings, championship } from "../shared/standings";
+import {
+  KNOCKOUT_SIZES,
+  activeKnockoutPlayers,
+  bracketSectionLabel,
+  bracketSizeFor,
+  initialLegs,
+  isKnockoutComplete,
+  knockoutScoreText,
+  needsGrandFinalReset,
+  plannedRoundsFor,
+  resolveKnockoutMatch,
+} from "../shared/knockout";
 import SemesterSettings from "./components/SemesterSettings";
 import Projection from "./components/Projection";
 import RatingPolicyForm from "./components/RatingPolicyForm";
 import LateEntryForm from "./components/LateEntryForm";
+import BracketView from "./components/BracketView";
+import KnockoutResultEditor, {
+  type KnockoutMatchDraft,
+} from "./components/KnockoutResultEditor";
 
 type Page =
   | "home"
@@ -97,6 +117,39 @@ const labels = {
   live: "Devam ediyor",
   finished: "Tamamlandı",
 };
+function formatBadge(t: Tournament) {
+  if (tournamentFormat(t) !== "knockout") return "İsviçre sistemi";
+  return t.knockout?.style === "double"
+    ? "Kupa · Çift Elemeli"
+    : "Kupa · Tek Elemeli";
+}
+function matchFormatLabel(mf?: MatchFormat) {
+  return mf === "single-game" ? "1 Oyun + Armageddon" : "2 Oyun + Armageddon";
+}
+function knockoutPreviewText(
+  playerCount: number,
+  style: KnockoutStyle,
+  targetSize?: number,
+) {
+  const resetNote = style === "double" ? " (+ rövanş)" : "";
+  if (playerCount < 2) {
+    if (targetSize) {
+      return `${targetSize}’lük ağaç · ${plannedRoundsFor(targetSize, style)} tur${resetNote}`;
+    }
+    return "En az 2 oyuncu seçin.";
+  }
+  if (targetSize && playerCount > targetSize) {
+    return `En fazla ${targetSize} oyuncu seçilebilir`;
+  }
+  const size = bracketSizeFor(playerCount);
+  const byes = size - playerCount;
+  const rounds = plannedRoundsFor(playerCount, style);
+  const byeNote = byes > 0 ? ` · ${byes} bay` : " · tam kadro";
+  if (targetSize && size < targetSize) {
+    return `Hedef ${targetSize} · mevcut kadro ${size}’lük ağaç${byes > 0 ? ` (${byes} bay)` : ""} · ${rounds} tur${resetNote}`;
+  }
+  return `${size}’lük ağaç${byeNote} · ${rounds} tur${resetNote}`;
+}
 function ClubMark({ size = 28 }: { size?: number }) {
   return (
     <img
@@ -121,11 +174,28 @@ function Rating({
   itu,
   official,
   kind = "ELO",
+  officialOnly = false,
 }: {
   itu: number | null;
   official: number | null;
   kind?: string;
+  officialOnly?: boolean;
 }) {
+  if (officialOnly) {
+    return (
+      <span className="ratings">
+        <strong>
+          {official === null ? (
+            <span className="unrated">—</span>
+          ) : (
+            <>
+              {fmt(official)} <small>{kind}</small>
+            </>
+          )}
+        </strong>
+      </span>
+    );
+  }
   return (
     <span className="ratings">
       <strong>
@@ -1138,11 +1208,18 @@ export default function App() {
                           <div className="event-meta">
                             <span>
                               <Users size={15} />
-                              {t.entries.length} oyuncu
+                              {t.status === "draft" && t.knockout?.targetSize
+                                ? `${t.entries.length} / ${t.knockout.targetSize} oyuncu`
+                                : `${t.entries.length} oyuncu`}
                             </span>
                             <span>
                               <Flag size={15} />
-                              {t.roundsPlanned} tur
+                              {tournamentFormat(t) === "knockout" &&
+                              t.status === "draft" &&
+                              !t.knockout?.targetSize &&
+                              t.entries.length < 2
+                                ? "Otomatik tur"
+                                : `${t.roundsPlanned} tur`}
                             </span>
                             <span>
                               <Clock3 size={15} />
@@ -1150,7 +1227,12 @@ export default function App() {
                             </span>
                           </div>
                           <div className="event-tags">
-                            <span>İsviçre sistemi</span>
+                            <span>{formatBadge(t)}</span>
+                            {tournamentFormat(t) === "knockout" && (
+                              <span>
+                                {matchFormatLabel(t.knockout?.matchFormat)}
+                              </span>
+                            )}
                             {t.countsPoints && <span>Dönem puanlı</span>}
                             {t.countsRating && <span>İTÜ Elo</span>}
                           </div>
@@ -1165,7 +1247,7 @@ export default function App() {
                             <div className="card-foot">
                               {t.status === "draft"
                                 ? "Turnuva hazırlığı"
-                                : `${t.rounds.length}. tur · ${t.rounds.at(-1)?.games.filter((g) => g.result).length}/${t.rounds.at(-1)?.games.length} sonuç`}
+                                : `${t.rounds.at(-1)?.label ?? `${t.rounds.length}. tur`} · ${t.rounds.at(-1)?.games.filter((g) => g.board > 0 && g.result).length}/${t.rounds.at(-1)?.games.filter((g) => g.board > 0).length} sonuç`}
                               <ArrowUpRight size={17} />
                             </div>
                           )}
@@ -1662,8 +1744,11 @@ function TournamentRow({ t, onClick }: { t: Tournament; onClick: () => void }) {
       <div className="tournament-row-main">
         <strong>{t.name}</strong>
         <span>
-          {t.entries.length} oyuncu <i>·</i> {t.roundsPlanned} tur <i>·</i>{" "}
-          {t.timeControl}
+          {t.entries.length} oyuncu <i>·</i>{" "}
+          {tournamentFormat(t) === "knockout"
+            ? formatBadge(t)
+            : `${t.roundsPlanned} tur`}{" "}
+          <i>·</i> {t.timeControl}
         </span>
       </div>
       <Badge status={t.status} />
@@ -1749,9 +1834,35 @@ function TournamentForm({
   activeSemester: string;
   onSave: (data: object) => Promise<void>;
 }) {
+  const [format, setFormat] = useState<TournamentFormat>(
+    t ? tournamentFormat(t) : "swiss",
+  );
+  const [style, setStyle] = useState<KnockoutStyle>(
+    t?.knockout?.style ?? "single",
+  );
+  const [targetSize, setTargetSize] = useState<number>(
+    t?.knockout?.targetSize ?? 64,
+  );
+  const [matchFormat, setMatchFormat] = useState<MatchFormat>(
+    t?.knockout?.matchFormat ?? "two-game",
+  );
+  const [thirdPlace, setThirdPlace] = useState(
+    t?.knockout?.thirdPlaceMatch ?? true,
+  );
   const [points, setPoints] = useState(t?.countsPoints ?? true);
   const [rated, setRated] = useState(t?.countsRating ?? true);
+  const [togglesTouched, setTogglesTouched] = useState(!!t);
   const [saving, setSaving] = useState(false);
+
+  function switchFormat(next: TournamentFormat) {
+    setFormat(next);
+    if (!togglesTouched) {
+      const def = next === "swiss";
+      setPoints(def);
+      setRated(def);
+    }
+  }
+
   return (
     <form
       onSubmit={async (e) => {
@@ -1763,7 +1874,17 @@ function TournamentForm({
           name: d.get("name"),
           date: d.get("date"),
           semester: d.get("semester"),
-          roundsPlanned: Number(d.get("rounds")),
+          format,
+          ...(format === "swiss"
+            ? { roundsPlanned: Number(d.get("rounds")) }
+            : {
+                knockout: {
+                  style,
+                  matchFormat,
+                  thirdPlaceMatch: style === "single" ? thirdPlace : false,
+                  targetSize,
+                },
+              }),
           timeControl: d.get("time"),
           countsPoints: points,
           countsRating: rated,
@@ -1777,10 +1898,102 @@ function TournamentForm({
           name="name"
           required
           maxLength={120}
-          placeholder="Örn. Cuma Yıldırım Turnuvası"
+          placeholder={
+            format === "knockout"
+              ? "Örn. İTÜ Kupası 2026"
+              : "Örn. Cuma Yıldırım Turnuvası"
+          }
           defaultValue={t?.name}
         />
       </Field>
+      <div className="field">
+        <span>Turnuva formatı</span>
+        <div
+          className="format-segmented"
+          role="radiogroup"
+          aria-label="Turnuva formatı"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={format === "swiss"}
+            className={format === "swiss" ? "selected" : ""}
+            onClick={() => switchFormat("swiss")}
+          >
+            <strong>İsviçre sistemi</strong>
+            <small>FIDE Dutch · sabit tur</small>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={format === "knockout"}
+            className={format === "knockout" ? "selected" : ""}
+            onClick={() => switchFormat("knockout")}
+          >
+            <strong>Kupa (Eleme)</strong>
+            <small>FIDE Dünya Kupası ağacı</small>
+          </button>
+        </div>
+      </div>
+      {format === "knockout" && (
+        <div className="knockout-form-panel">
+          <div className="form-row">
+            <Field label="Eleme türü">
+              <select
+                name="knockoutStyle"
+                value={style}
+                onChange={(e) => setStyle(e.target.value as KnockoutStyle)}
+              >
+                <option value="single">Tek Elemeli</option>
+                <option value="double">Çift Elemeli</option>
+              </select>
+            </Field>
+            <Field label="Oyuncu sayısı">
+              <select
+                name="targetSize"
+                value={targetSize}
+                onChange={(e) => setTargetSize(Number(e.target.value))}
+              >
+                {KNOCKOUT_SIZES.map((n) => (
+                  <option value={n} key={n}>
+                    {n} oyuncu
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <Field label="Maç formatı">
+            <select
+              name="matchFormat"
+              value={matchFormat}
+              onChange={(e) => setMatchFormat(e.target.value as MatchFormat)}
+            >
+              <option value="two-game">2 Oyun + Armageddon</option>
+              <option value="single-game">1 Oyun + Armageddon</option>
+            </select>
+          </Field>
+          {style === "single" ? (
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={thirdPlace}
+                onChange={(e) => setThirdPlace(e.target.checked)}
+              />
+              <span>
+                <strong>Üçüncülük maçı</strong>
+                <small>
+                  Yarı finalde kaybedenler final turunda 3.’lük maçı oynar.
+                </small>
+              </span>
+            </label>
+          ) : (
+            <p className="footnote knockout-panel-note">
+              Alt Grup şampiyonu Büyük Finali kazanırsa şampiyonu belirlemek
+              için Final Rövanşı (Reset) oynanır.
+            </p>
+          )}
+        </div>
+      )}
       <div className="form-row">
         <Field label="Tarih">
           <input
@@ -1803,22 +2016,32 @@ function TournamentForm({
         </Field>
       </div>
       <div className="form-row">
-        <Field label="Tur sayısı">
-          <input
-            name="rounds"
-            type="number"
-            required
-            min={1}
-            max={15}
-            defaultValue={t?.roundsPlanned ?? 7}
-          />
-        </Field>
+        {format === "swiss" ? (
+          <Field label="Tur sayısı">
+            <input
+              name="rounds"
+              type="number"
+              required
+              min={1}
+              max={15}
+              defaultValue={t?.roundsPlanned ?? 7}
+            />
+          </Field>
+        ) : (
+          <div className="field">
+            <span>Tur sayısı</span>
+            <div className="auto-rounds-box">
+              {plannedRoundsFor(targetSize, style)} tur
+              {style === "double" ? " (+ rövanş)" : ""} · {targetSize}’lik ağaç
+            </div>
+          </div>
+        )}
         <Field label="Zaman kontrolü">
           <input
             name="time"
             required
             maxLength={30}
-            defaultValue={t?.timeControl ?? "3+2"}
+            defaultValue={t?.timeControl ?? (format === "knockout" ? "10+5" : "3+2")}
           />
         </Field>
       </div>
@@ -1826,7 +2049,10 @@ function TournamentForm({
         <input
           type="checkbox"
           checked={points}
-          onChange={(e) => setPoints(e.target.checked)}
+          onChange={(e) => {
+            setTogglesTouched(true);
+            setPoints(e.target.checked);
+          }}
         />
         <span>
           <strong>Dönem puanlarına dahil</strong>
@@ -1837,16 +2063,23 @@ function TournamentForm({
         <input
           type="checkbox"
           checked={rated}
-          onChange={(e) => setRated(e.target.checked)}
+          onChange={(e) => {
+            setTogglesTouched(true);
+            setRated(e.target.checked);
+          }}
         />
         <span>
           <strong>İTÜ Elo’ya dahil</strong>
-          <small>Oynanan maçlarla kulüp ratinglerini güncelle.</small>
+          <small>
+            Oynanan maçlarla kulüp ratinglerini güncelle ve eşlendirmede İTÜ Elo
+            kullan. Kapalıysa yalnız resmî Elo/UKD kullanılır.
+          </small>
         </span>
       </label>
       <p className="footnote">
-        FIDE Dutch · Score → Buchholz Cut-1 → Buchholz → Sonneborn-Berger →
-        kura. Eşlendirme için resmî FIDE turnuva kaydı gerekmez.
+        {format === "knockout"
+          ? "FIDE Dünya Kupası sabit eleme ağacı (N+1−x). Katılımcı sayısı 2’nin kuvveti değilse liste başları ilk turu bay geçer."
+          : "FIDE Dutch · Score → Buchholz Cut-1 → Buchholz → Sonneborn-Berger → kura. Eşlendirme için resmî FIDE turnuva kaydı gerekmez."}
       </p>
       <button className="button full" type="submit" disabled={saving}>
         <Plus size={17} />
@@ -1943,8 +2176,15 @@ function TournamentDesk({
   onNewPlayer: (ids: string[], onCommitted: () => void) => void;
   onEdit: () => void;
 }) {
+  const isKnockout = tournamentFormat(t) === "knockout";
+  const koStyle = t.knockout?.style ?? "single";
+  const koMatchFormat = t.knockout?.matchFormat ?? "two-game";
   const [tab, setTab] = useState(
-    t.status === "draft" ? "participants" : "pairings",
+    t.status === "draft"
+      ? "participants"
+      : isKnockout && t.status === "finished"
+        ? "bracket"
+        : "pairings",
   );
   const [rosterDraft, setRosterDraft] = useState<{
     selected: Set<string>;
@@ -1981,36 +2221,68 @@ function TournamentDesk({
       }
     >
   >({});
+  const [koResultDraft, setKoResultDraft] = useState<
+    Record<number, KnockoutMatchDraft>
+  >({});
   useEffect(() => {
     setSelectedRound(t.rounds.length);
     setResultDraft({});
+    setKoResultDraft({});
     setResultError("");
   }, [t.rounds.length]);
   const draftResults = Object.values(resultDraft);
-  const hasPendingResults = draftResults.length > 0;
+  const koDraftResults = Object.values(koResultDraft);
+  const hasPendingResults = isKnockout
+    ? koDraftResults.length > 0
+    : draftResults.length > 0;
   const rows = standings(t);
   const round = t.rounds.find((r) => r.number === selectedRound);
   const editingResults =
     !!user && t.status === "live" && round?.number === t.rounds.length;
-  const shownResult = (game: Tournament["rounds"][number]["games"][number]) =>
-    editingResults && resultDraft[game.board]
+  const shownResult = (game: Tournament["rounds"][number]["games"][number]) => {
+    if (isKnockout && editingResults && koResultDraft[game.board] && game.black) {
+      return resolveKnockoutMatch(
+        game.white,
+        game.black,
+        koMatchFormat,
+        koResultDraft[game.board].legs,
+        koResultDraft[game.board].tiebreak,
+      ).result;
+    }
+    return editingResults && resultDraft[game.board]
       ? resultDraft[game.board].result
       : game.result;
+  };
   const missingResults =
     t.rounds.at(-1)?.games.filter((game) => game.black && !game.result)
       .length ?? 0;
   async function saveResults() {
     setResultError("");
     setResultSaving(true);
+    const changes = isKnockout
+      ? koDraftResults.map((d) => ({
+          board: d.board,
+          white: d.white,
+          black: d.black,
+          previous: null,
+          result: null,
+          legs: d.legs,
+          previousLegs: d.previousLegs,
+          tiebreak: d.tiebreak,
+          previousTiebreak: d.previousTiebreak,
+        }))
+      : draftResults;
     if (
       await action(
         "round.results.save",
-        { tournamentId: t.id, round: t.rounds.length, changes: draftResults },
+        { tournamentId: t.id, round: t.rounds.length, changes },
         "Tur sonuçları kaydedildi",
         setResultError,
       )
-    )
+    ) {
       setResultDraft({});
+      setKoResultDraft({});
+    }
     setResultSaving(false);
   }
   const name = (id: string) =>
@@ -2019,8 +2291,13 @@ function TournamentDesk({
   const allDone =
     t.rounds.length > 0 &&
     t.rounds.every((r) => r.games.every((g) => g.result));
-  const finalRound = t.rounds.length === t.roundsPlanned;
-  const needsLots = rows.some((r) => r.tied);
+  const resetPending =
+    isKnockout && t.status === "live" && allDone && needsGrandFinalReset(t);
+  const finalRound = isKnockout
+    ? isKnockoutComplete(t)
+    : t.rounds.length === t.roundsPlanned;
+  const needsLots = !isKnockout && rows.some((r) => r.tied);
+  const activeKoSet = isKnockout ? activeKnockoutPlayers(t) : null;
   const lastTournament = [...state.tournaments]
     .filter((x) => x.id !== t.id && x.entries.length)
     .sort((a, b) => b.date.localeCompare(a.date))[0];
@@ -2045,28 +2322,31 @@ function TournamentDesk({
             </span>
             <span>
               <Users size={16} />
-              {t.entries.length} oyuncu
+              {t.status === "draft" && t.knockout?.targetSize
+                ? `${t.entries.length} / ${t.knockout.targetSize} oyuncu`
+                : `${t.entries.length} oyuncu`}
             </span>
+            <span className="pill">{formatBadge(t)}</span>
+            {isKnockout && (
+              <span className="pill">{matchFormatLabel(koMatchFormat)}</span>
+            )}
             <Badge status={t.status} />
           </div>
         </div>
         <div className="button-group">
-          {user && t.status === "live" && t.rounds.length < t.roundsPlanned && (
-            <button
-              className="button secondary small"
-              disabled={busy}
-              onClick={onLateEntry}
-            >
-              <Plus size={16} />
-              Geç katılım ekle
-            </button>
-          )}
-          {!!t.rounds.length && (
-            <a className="button secondary small" href={`#projection/${t.id}`}>
-              <Maximize size={16} />
-              Tam ekran eşlendirmeler
-            </a>
-          )}
+          {user &&
+            !isKnockout &&
+            t.status === "live" &&
+            t.rounds.length < t.roundsPlanned && (
+              <button
+                className="button secondary small"
+                disabled={busy}
+                onClick={onLateEntry}
+              >
+                <Plus size={16} />
+                Geç katılım ekle
+              </button>
+            )}
           <button
             className="button secondary small"
             disabled={sandbox}
@@ -2103,9 +2383,16 @@ function TournamentDesk({
             <div className="podium-names">
               {rows.slice(0, 3).map((r, i) => (
                 <button onClick={() => openPlayer(r.playerId)} key={r.playerId}>
-                  <span className={`medal medal-${i + 1}`}>{i + 1}</span>
+                  <span className={`medal medal-${i + 1}`}>
+                    {r.rank}
+                    {r.tied ? "=" : ""}
+                  </span>
                   <strong>{r.name}</strong>
-                  <small>{fmt(r.score)} puan</small>
+                  <small>
+                    {isKnockout
+                      ? (r.stageLabel ?? `${r.rank}. sıra`)
+                      : `${fmt(r.score)} puan`}
+                  </small>
                 </button>
               ))}
             </div>
@@ -2118,29 +2405,40 @@ function TournamentDesk({
           <span className="eyebrow">TURNUVA AKIŞI</span>
           <strong>
             {t.status === "draft"
-              ? "Oyuncular bekleniyor"
-              : `${t.rounds.length} / ${t.roundsPlanned} tur`}
+              ? isKnockout
+                ? knockoutPreviewText(
+                    t.entries.length,
+                    koStyle,
+                    t.knockout?.targetSize,
+                  )
+                : "Oyuncular bekleniyor"
+              : isKnockout && t.rounds.at(-1)?.label
+                ? `${t.rounds.length} / ${t.roundsPlanned} tur · ${t.rounds.at(-1)!.label}`
+                : `${t.rounds.length} / ${t.roundsPlanned} tur`}
           </strong>
         </div>
         <div className="round-dots">
-          {Array.from({ length: t.roundsPlanned }, (_, i) => (
-            <span
-              className={
-                i < t.rounds.length - (allDone ? 0 : 1)
-                  ? "done"
-                  : i === t.rounds.length - 1
-                    ? "current"
-                    : ""
-              }
-              key={i}
-            >
-              {i < t.rounds.length - (allDone ? 0 : 1) ? (
-                <Check size={15} />
-              ) : (
-                i + 1
-              )}
-            </span>
-          ))}
+          {Array.from(
+            { length: Math.max(t.roundsPlanned, resetPending ? t.rounds.length + 1 : 0) },
+            (_, i) => (
+              <span
+                className={
+                  i < t.rounds.length - (allDone ? 0 : 1)
+                    ? "done"
+                    : i === t.rounds.length - 1
+                      ? "current"
+                      : ""
+                }
+                key={i}
+              >
+                {i < t.rounds.length - (allDone ? 0 : 1) ? (
+                  <Check size={15} />
+                ) : (
+                  i + 1
+                )}
+              </span>
+            ),
+          )}
         </div>
         {user && t.status !== "finished" && (
           <div className="round-next">
@@ -2154,7 +2452,7 @@ function TournamentDesk({
                 (t.status === "draft" ? t.entries.length < 2 : !allDone)
               }
               onClick={async () => {
-                if (finalRound) {
+                if (finalRound && !resetPending) {
                   if (needsLots) {
                     if (
                       confirm(
@@ -2168,7 +2466,9 @@ function TournamentDesk({
                       );
                   } else if (
                     confirm(
-                      "Turnuva tamamlansın mı? Dönem puanları ve varsa İTÜ Elo güncellenecek.",
+                      isKnockout
+                        ? "Turnuva tamamlansın mı? Şampiyon ve final sıralaması kesinleşecek."
+                        : "Turnuva tamamlansın mı? Dönem puanları ve varsa İTÜ Elo güncellenecek.",
                     )
                   )
                     await action(
@@ -2180,13 +2480,15 @@ function TournamentDesk({
                   await action(
                     "round.generate",
                     { tournamentId: t.id },
-                    "Eşlendirmeler hazır",
+                    resetPending
+                      ? "Final rövanşı eşlendirildi"
+                      : "Eşlendirmeler hazır",
                   )
                 )
                   setTab("pairings");
               }}
             >
-              {finalRound ? (
+              {finalRound && !resetPending ? (
                 needsLots ? (
                   <Shuffle size={17} />
                 ) : (
@@ -2195,11 +2497,13 @@ function TournamentDesk({
               ) : (
                 <Play size={18} fill="currentColor" />
               )}{" "}
-              {finalRound
-                ? needsLots
-                  ? "Eşitlik kurasını çek"
-                  : "Turnuvayı tamamla"
-                : `${t.rounds.length + 1}. turu eşlendir`}
+              {resetPending
+                ? "Final rövanşını eşlendir"
+                : finalRound
+                  ? needsLots
+                    ? "Eşitlik kurasını çek"
+                    : "Turnuvayı tamamla"
+                  : `${t.rounds.length + 1}. turu eşlendir`}
             </button>
             {t.status === "draft" && (
               <small>
@@ -2222,12 +2526,21 @@ function TournamentDesk({
       </div>
       <div className="toolbar detail-toolbar">
         <div className="tabs">
-          {[
-            ["pairings", "Eşlendirmeler"],
-            ["standings", "Sıralama"],
-            ["participants", "Oyuncular"],
-            ["info", "Bilgiler"],
-          ].map(([key, label]) => (
+          {(isKnockout
+            ? [
+                ["bracket", "Turnuva ağacı"],
+                ["pairings", "Eşlendirmeler"],
+                ["standings", "Sıralama"],
+                ["participants", "Oyuncular"],
+                ["info", "Bilgiler"],
+              ]
+            : [
+                ["pairings", "Eşlendirmeler"],
+                ["standings", "Sıralama"],
+                ["participants", "Oyuncular"],
+                ["info", "Bilgiler"],
+              ]
+          ).map(([key, label]) => (
             <button
               className={tab === key ? "selected" : ""}
               onClick={() => setTab(key)}
@@ -2238,44 +2551,74 @@ function TournamentDesk({
           ))}
         </div>
         {tab === "pairings" && !!t.rounds.length && (
-          <select
-            aria-label="Tur seç"
-            value={selectedRound}
-            onChange={(e) => setSelectedRound(Number(e.target.value))}
-          >
-            {t.rounds.map((r) => (
-              <option value={r.number} key={r.number}>
-                {r.number}. tur
-              </option>
-            ))}
-          </select>
+          <div className="pairings-toolbar-actions">
+            <select
+              aria-label="Tur seç"
+              value={selectedRound}
+              onChange={(e) => setSelectedRound(Number(e.target.value))}
+            >
+              {t.rounds.map((r) => (
+                <option value={r.number} key={r.number}>
+                  {r.number}. tur{r.label ? ` · ${r.label}` : ""}
+                </option>
+              ))}
+            </select>
+            <a className="button secondary small" href={`#projection/${t.id}`}>
+              <Maximize size={15} />
+              Tam ekran eşlendirmeler
+            </a>
+          </div>
         )}
         {tab === "standings" && (
           <button
             className="button secondary small"
             onClick={() =>
-              csv(`itu-siralama-${t.date}.csv`, [
-                [
-                  "Sıra",
-                  "Ad",
-                  "İTÜ Elo",
-                  "Resmî rating",
-                  "Puan",
-                  "BH-C1",
-                  "BH",
-                  "SB",
-                ],
-                ...rows.map((r) => [
-                  r.rank,
-                  r.name,
-                  r.itu,
-                  r.official,
-                  r.score,
-                  r.bhCut,
-                  r.bh,
-                  r.sb,
-                ]),
-              ])
+              csv(
+                `itu-siralama-${t.date}.csv`,
+                isKnockout
+                  ? [
+                      [
+                        "Sıra",
+                        "Ad",
+                        "İTÜ Elo",
+                        "Resmî rating",
+                        "Aşama",
+                        "Galibiyet",
+                        "Mağlubiyet",
+                      ],
+                      ...rows.map((r) => [
+                        `${r.rank}${r.tied ? "=" : ""}`,
+                        r.name,
+                        r.itu,
+                        r.official,
+                        r.stageLabel ?? "",
+                        r.matchWins ?? 0,
+                        r.matchLosses ?? 0,
+                      ]),
+                    ]
+                  : [
+                      [
+                        "Sıra",
+                        "Ad",
+                        "İTÜ Elo",
+                        "Resmî rating",
+                        "Puan",
+                        "BH-C1",
+                        "BH",
+                        "SB",
+                      ],
+                      ...rows.map((r) => [
+                        r.rank,
+                        r.name,
+                        r.itu,
+                        r.official,
+                        r.score,
+                        r.bhCut,
+                        r.bh,
+                        r.sb,
+                      ]),
+                    ],
+              )
             }
           >
             <Download size={15} />
@@ -2283,6 +2626,9 @@ function TournamentDesk({
           </button>
         )}
       </div>
+      {tab === "bracket" && isKnockout && (
+        <BracketView t={t} openPlayer={openPlayer} />
+      )}
       {tab === "pairings" && (
         <div className="card">
           {!round ? (
@@ -2294,7 +2640,11 @@ function TournamentDesk({
           ) : (
             <>
               <div className="card-section-heading">
-                <h2>{round.number}. tur eşlendirmeleri</h2>
+                <h2>
+                  {round.label
+                    ? `${round.number}. tur · ${round.label}`
+                    : `${round.number}. tur eşlendirmeleri`}
+                </h2>
                 <span className="muted round-data-status">
                   {lastChecked && (
                     <span>
@@ -2312,7 +2662,7 @@ function TournamentDesk({
               </div>
               <div className="table-wrap">
                 <table
-                  className={`pairings-table${editingResults ? " editing-results" : ""}`}
+                  className={`pairings-table${editingResults ? " editing-results" : ""}${isKnockout && koMatchFormat === "two-game" ? " ko-two-game-table" : ""}`}
                   role="table"
                 >
                   <thead>
@@ -2320,124 +2670,214 @@ function TournamentDesk({
                       <th>Masa</th>
                       <th>
                         <span className="piece-dot white-piece" />
-                        Beyaz
+                        {isKnockout && koMatchFormat === "two-game"
+                          ? "1. Oyun Beyaz"
+                          : "Beyaz"}
                       </th>
                       <th className="result-col">Sonuç</th>
                       <th>
                         <span className="piece-dot black-piece" />
-                        Siyah
+                        {isKnockout && koMatchFormat === "two-game"
+                          ? "1. Oyun Siyah"
+                          : "Siyah"}
                       </th>
                     </tr>
                   </thead>
                   <tbody>
                     {round.games
                       .filter((g) => g.board > 0)
-                      .map((g) => (
-                        <tr key={g.board} role="row">
-                          <td role="cell" className="pairing-board-cell">
-                            <span className="board-number">{g.board}</span>
-                          </td>
-                          <td role="cell" className="pairing-white">
-                            <small className="pairing-color">Beyaz</small>
-                            <button
-                              className="player-name"
-                              onClick={() => openPlayer(g.white)}
-                            >
-                              {name(g.white)}
-                            </button>
-                            <Rating
-                              itu={entry(g.white).itu}
-                              official={entry(g.white).official}
-                              kind={entry(g.white).officialType}
-                            />
-                          </td>
-                          <td role="cell" className="result-col">
-                            {user &&
-                            t.status === "live" &&
-                            round.number === t.rounds.length &&
-                            g.black ? (
-                              <div className="board-result-editor">
-                                <select
-                                  aria-label={`Masa ${g.board} sonucu`}
-                                  className={`result-select ${shownResult(g) ? "has-result" : ""}`}
-                                  value={shownResult(g) ?? ""}
-                                  disabled={busy}
-                                  onChange={(e) => {
-                                    setResultError("");
-                                    const result = (e.target.value ||
-                                      null) as Result | null;
-                                    const black = g.black!;
-                                    setResultDraft((current) => {
-                                      const next = { ...current };
-                                      if (result === g.result)
-                                        delete next[g.board];
-                                      else
-                                        next[g.board] = {
-                                          board: g.board,
-                                          white: g.white,
-                                          black,
-                                          previous: current[g.board]
-                                            ? current[g.board].previous
-                                            : g.result,
-                                          result,
-                                        };
-                                      return next;
-                                    });
-                                  }}
+                      .map((g) => {
+                        const showSectionPill =
+                          isKnockout &&
+                          (koStyle === "double" ||
+                            g.bracket === "third" ||
+                            g.bracket === "final" ||
+                            g.bracket === "reset");
+                        return (
+                          <tr key={g.board} role="row">
+                            <td role="cell" className="pairing-board-cell">
+                              <span className="board-number">{g.board}</span>
+                              {showSectionPill && g.bracket && (
+                                <span
+                                  className={`ko-section-pill ${g.bracket}`}
                                 >
-                                  <option value="">Sonuç seç</option>
-                                  <option value="1-0">1 – 0</option>
-                                  <option value="1/2">½ – ½</option>
-                                  <option value="0-1">0 – 1</option>
-                                  <option value="+-">+ – − (hükmen)</option>
-                                  <option value="-+">− – + (hükmen)</option>
-                                  <option value="--">
-                                    − – − (çift hükmen)
-                                  </option>
-                                </select>
-                                {(resultDraft[g.board] || g.result) && (
-                                  <small className="board-result-state">
-                                    {resultDraft[g.board]
-                                      ? resultSaving
-                                        ? "Kaydediliyor…"
-                                        : "Kaydedilmedi"
-                                      : "Kaydedildi"}
-                                  </small>
-                                )}
-                              </div>
-                            ) : (
-                              <span
-                                className={`result ${g.result ? "has-result" : ""}`}
+                                  {bracketSectionLabel(g.bracket)}
+                                </span>
+                              )}
+                            </td>
+                            <td role="cell" className="pairing-white">
+                              <small className="pairing-color">
+                                {isKnockout && koMatchFormat === "two-game"
+                                  ? "1. Oyun Beyaz"
+                                  : "Beyaz"}
+                              </small>
+                              <button
+                                className="player-name"
+                                onClick={() => openPlayer(g.white)}
                               >
-                                {resultLabel(g.result)}
-                              </span>
-                            )}
-                          </td>
-                          <td role="cell" className="pairing-black">
-                            <small className="pairing-color">Siyah</small>
-                            {g.black ? (
-                              <>
-                                <button
-                                  className="player-name"
-                                  onClick={() => openPlayer(g.black!)}
+                                {isKnockout && entry(g.white).number > 0 && (
+                                  <span className="seed-tag">
+                                    #{entry(g.white).number}
+                                  </span>
+                                )}{" "}
+                                {name(g.white)}
+                              </button>
+                              <Rating
+                                itu={entry(g.white).itu}
+                                official={entry(g.white).official}
+                                kind={entry(g.white).officialType}
+                                officialOnly={!t.countsRating}
+                              />
+                            </td>
+                            <td role="cell" className="result-col">
+                              {user &&
+                              t.status === "live" &&
+                              round.number === t.rounds.length &&
+                              g.black ? (
+                                isKnockout ? (
+                                  <KnockoutResultEditor
+                                    game={g}
+                                    matchFormat={koMatchFormat}
+                                    whiteName={name(g.white)}
+                                    blackName={name(g.black)}
+                                    draft={koResultDraft[g.board]}
+                                    disabled={busy}
+                                    saving={resultSaving}
+                                    onChange={({ legs, tiebreak }) => {
+                                      setResultError("");
+                                      const black = g.black!;
+                                      const baseLegs =
+                                        g.legs ??
+                                        initialLegs(
+                                          g.white,
+                                          black,
+                                          koMatchFormat,
+                                        );
+                                      const baseTb = g.tiebreak ?? null;
+                                      const same =
+                                        JSON.stringify(legs) ===
+                                          JSON.stringify(baseLegs) &&
+                                        JSON.stringify(tiebreak) ===
+                                          JSON.stringify(baseTb);
+                                      setKoResultDraft((current) => {
+                                        const next = { ...current };
+                                        if (same) delete next[g.board];
+                                        else
+                                          next[g.board] = {
+                                            board: g.board,
+                                            white: g.white,
+                                            black,
+                                            previousLegs: current[g.board]
+                                              ? current[g.board].previousLegs
+                                              : baseLegs,
+                                            previousTiebreak: current[g.board]
+                                              ? current[g.board]
+                                                  .previousTiebreak
+                                              : baseTb,
+                                            legs,
+                                            tiebreak,
+                                          };
+                                        return next;
+                                      });
+                                    }}
+                                  />
+                                ) : (
+                                  <div className="board-result-editor">
+                                    <select
+                                      aria-label={`Masa ${g.board} sonucu`}
+                                      className={`result-select ${shownResult(g) ? "has-result" : ""}`}
+                                      value={shownResult(g) ?? ""}
+                                      disabled={busy}
+                                      onChange={(e) => {
+                                        setResultError("");
+                                        const result = (e.target.value ||
+                                          null) as Result | null;
+                                        const black = g.black!;
+                                        setResultDraft((current) => {
+                                          const next = { ...current };
+                                          if (result === g.result)
+                                            delete next[g.board];
+                                          else
+                                            next[g.board] = {
+                                              board: g.board,
+                                              white: g.white,
+                                              black,
+                                              previous: current[g.board]
+                                                ? current[g.board].previous
+                                                : g.result,
+                                              result,
+                                            };
+                                          return next;
+                                        });
+                                      }}
+                                    >
+                                      <option value="">Sonuç seç</option>
+                                      <option value="1-0">1 – 0</option>
+                                      <option value="1/2">½ – ½</option>
+                                      <option value="0-1">0 – 1</option>
+                                      <option value="+-">+ – − (hükmen)</option>
+                                      <option value="-+">− – + (hükmen)</option>
+                                      <option value="--">
+                                        − – − (çift hükmen)
+                                      </option>
+                                    </select>
+                                    {(resultDraft[g.board] || g.result) && (
+                                      <small className="board-result-state">
+                                        {resultDraft[g.board]
+                                          ? resultSaving
+                                            ? "Kaydediliyor…"
+                                            : "Kaydedilmedi"
+                                          : "Kaydedildi"}
+                                      </small>
+                                    )}
+                                  </div>
+                                )
+                              ) : (
+                                <span
+                                  className={`result ${g.result ? "has-result" : ""}`}
                                 >
-                                  {name(g.black)}
-                                </button>
-                                <Rating
-                                  itu={entry(g.black).itu}
-                                  official={entry(g.black).official}
-                                  kind={entry(g.black).officialType}
-                                />
-                              </>
-                            ) : (
-                              <span className="bye-label">
-                                Tur atladı{" "}
-                                <small>1 puan · ratinge dahil değil</small>
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                                  {isKnockout
+                                    ? knockoutScoreText(g, koMatchFormat)
+                                    : resultLabel(g.result)}
+                                </span>
+                              )}
+                            </td>
+                            <td role="cell" className="pairing-black">
+                              <small className="pairing-color">
+                                {isKnockout && koMatchFormat === "two-game"
+                                  ? "1. Oyun Siyah"
+                                  : "Siyah"}
+                              </small>
+                              {g.black ? (
+                                <>
+                                  <button
+                                    className="player-name"
+                                    onClick={() => openPlayer(g.black!)}
+                                  >
+                                    {isKnockout && entry(g.black).number > 0 && (
+                                      <span className="seed-tag">
+                                        #{entry(g.black).number}
+                                      </span>
+                                    )}{" "}
+                                    {name(g.black)}
+                                  </button>
+                                  <Rating
+                                    itu={entry(g.black).itu}
+                                    official={entry(g.black).official}
+                                    kind={entry(g.black).officialType}
+                                    officialOnly={!t.countsRating}
+                                  />
+                                </>
+                              ) : (
+                                <span className="bye-label">
+                                  Tur atladı{" "}
+                                  <small>1 puan · ratinge dahil değil</small>
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                   </tbody>
                 </table>
               </div>
@@ -2450,7 +2890,7 @@ function TournamentDesk({
                   )}
                   <span role="status">
                     {hasPendingResults
-                      ? `${draftResults.length} değişiklik kaydedilmedi`
+                      ? `${isKnockout ? koDraftResults.length : draftResults.length} değişiklik kaydedilmedi`
                       : missingResults > 0
                         ? "Sonuçlar kaydedildiğinde yayınlanır."
                         : "Tüm sonuçlar kaydedildi."}
@@ -2461,6 +2901,7 @@ function TournamentDesk({
                       disabled={busy}
                       onClick={() => {
                         setResultDraft({});
+                        setKoResultDraft({});
                         setResultError("");
                       }}
                     >
@@ -2478,6 +2919,20 @@ function TournamentDesk({
                       : "Sonuçları kaydet"}
                   </button>
                 </div>
+              )}
+              {round.games.some(
+                (g) => g.board === 0 && g.result === "bye",
+              ) && (
+                <p className="footnote inset ko-byes-strip">
+                  <strong>Doğrudan tur atlayanlar (Bay):</strong>{" "}
+                  {round.games
+                    .filter((g) => g.board === 0 && g.result === "bye")
+                    .map(
+                      (g) =>
+                        `#${entry(g.white).number || g.slotA || ""} ${name(g.white)}`,
+                    )
+                    .join(", ")}
+                </p>
               )}
               {round.games.some((g) => g.result === "absent") && (
                 <p className="footnote inset">
@@ -2501,11 +2956,20 @@ function TournamentDesk({
                 <tr>
                   <th>Sıra</th>
                   <th>Oyuncu</th>
-                  <th>İTÜ Elo / Resmî</th>
-                  <th>Puan</th>
-                  <th title="Buchholz Cut-1">BH-C1</th>
-                  <th title="Buchholz">BH</th>
-                  <th title="Sonneborn-Berger">SB</th>
+                  <th>{t.countsRating ? "İTÜ Elo / Resmî" : "Resmî rating"}</th>
+                  {isKnockout ? (
+                    <>
+                      <th>Aşama / Derece</th>
+                      <th>Maç (G–M)</th>
+                    </>
+                  ) : (
+                    <>
+                      <th>Puan</th>
+                      <th title="Buchholz Cut-1">BH-C1</th>
+                      <th title="Buchholz">BH</th>
+                      <th title="Sonneborn-Berger">SB</th>
+                    </>
+                  )}
                   {t.status === "finished" && t.countsRating && (
                     <th>İTÜ Elo değişimi</th>
                   )}
@@ -2520,9 +2984,9 @@ function TournamentDesk({
                   return (
                     <tr key={r.playerId}>
                       <td>
-                        {t.status === "finished" && i < 3 ? (
-                          <span className={`medal medal-${i + 1}`}>
-                            {i + 1}
+                        {t.status === "finished" && r.rank <= 3 && !r.tied ? (
+                          <span className={`medal medal-${r.rank}`}>
+                            {r.rank}
                           </span>
                         ) : (
                           `${r.rank}${r.tied ? "=" : ""}`
@@ -2541,14 +3005,34 @@ function TournamentDesk({
                           itu={r.itu}
                           official={r.official}
                           kind={r.officialType}
+                          officialOnly={!t.countsRating}
                         />
                       </td>
-                      <td>
-                        <b className="score-value">{fmt(r.score)}</b>
-                      </td>
-                      <td>{fmt(r.bhCut)}</td>
-                      <td>{fmt(r.bh)}</td>
-                      <td>{fmt(r.sb)}</td>
+                      {isKnockout ? (
+                        <>
+                          <td>
+                            <span
+                              className={`pill ${r.stageLabel === "Şampiyon" ? "champion-pill" : r.eliminated ? "muted-pill" : ""}`}
+                            >
+                              {r.stageLabel ?? "—"}
+                            </span>
+                          </td>
+                          <td>
+                            <b className="score-value">
+                              {r.matchWins ?? 0}–{r.matchLosses ?? 0}
+                            </b>
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td>
+                            <b className="score-value">{fmt(r.score)}</b>
+                          </td>
+                          <td>{fmt(r.bhCut)}</td>
+                          <td>{fmt(r.bh)}</td>
+                          <td>{fmt(r.sb)}</td>
+                        </>
+                      )}
                       {t.status === "finished" && t.countsRating && (
                         <td>
                           {change?.after !== null &&
@@ -2569,7 +3053,22 @@ function TournamentDesk({
                       )}
                       {t.status === "finished" && t.countsPoints && (
                         <td>
-                          <strong>{F1[i] ?? "—"}</strong>
+                          <strong>
+                            {isKnockout && r.tied
+                              ? (() => {
+                                  const start = r.rank - 1;
+                                  const groupSize = rows.filter(
+                                    (x) => x.rank === r.rank,
+                                  ).length;
+                                  let sum = 0;
+                                  for (let k = start; k < start + groupSize; k++)
+                                    sum += F1[k] ?? 0;
+                                  const val =
+                                    Math.round((sum / groupSize) * 10) / 10;
+                                  return val > 0 ? fmt(val) : "—";
+                                })()
+                              : (F1[i] ?? "—")}
+                          </strong>
                         </td>
                       )}
                     </tr>
@@ -2584,9 +3083,9 @@ function TournamentDesk({
             )}
           </div>
           <p className="footnote">
-            Sıralama: Puan → BH-C1 → BH → SB → kayıtlı kura. Tam eşitliklerde
-            “=” gösterilir. Canlı tie-break değerleri geçicidir. Ratingler
-            katılım sırasında kaydedilen değerlerdir.
+            {isKnockout
+              ? "Sıralama elenilen tura göre belirlenir. Aynı turda elenen oyuncular eşit sıra (“=”) paylaşır."
+              : "Sıralama: Puan → BH-C1 → BH → SB → kayıtlı kura. Tam eşitliklerde “=” gösterilir. Canlı tie-break değerleri geçicidir. Ratingler katılım sırasında kaydedilen değerlerdir."}
           </p>
         </>
       )}
@@ -2598,6 +3097,17 @@ function TournamentDesk({
             dirty={rosterDirty}
             changed={rosterChanged}
             savedCount={savedRoster.length}
+            maxPlayers={isKnockout ? (t.knockout?.targetSize ?? 256) : 200}
+            showCap={isKnockout && !!t.knockout?.targetSize}
+            knockoutPreview={
+              isKnockout
+                ? knockoutPreviewText(
+                    selectedRoster.size,
+                    koStyle,
+                    t.knockout?.targetSize,
+                  )
+                : undefined
+            }
             onDiscard={() => setRosterDraft(null)}
             disabled={busy || disconnected}
             players={state.players.filter(
@@ -2623,67 +3133,84 @@ function TournamentDesk({
                 <tr>
                   <th>Başlangıç no.</th>
                   <th>Oyuncu</th>
-                  <th>İTÜ Elo / Resmî</th>
+                  <th>{t.countsRating ? "İTÜ Elo / Resmî" : "Resmî rating"}</th>
                   <th>Eşlendirme ratingi</th>
-                  <th>Katılım</th>
+                  {!isKnockout && <th>Katılım</th>}
                   <th>Durum</th>
                   {user && t.status === "live" && <th />}
                 </tr>
               </thead>
               <tbody>
-                {t.entries.map((e) => (
-                  <tr key={e.playerId}>
-                    <td>{e.number || "—"}</td>
-                    <td>
-                      <button
-                        className="player-name"
-                        onClick={() => openPlayer(e.playerId)}
-                      >
-                        {e.name}
-                      </button>
-                    </td>
-                    <td>
-                      <Rating
-                        itu={e.itu}
-                        official={e.official}
-                        kind={e.officialType}
-                      />
-                    </td>
-                    <td>{e.seed}</td>
-                    <td>{e.joinedRound ?? 1}. turdan itibaren</td>
-                    <td>
-                      <span className="pill">
-                        {e.withdrawn
-                          ? "Çekildi"
-                          : (e.joinedRound ?? 1) > t.rounds.length
-                            ? `${e.joinedRound}. turu bekliyor`
-                            : "Aktif"}
-                      </span>
-                    </td>
-                    {user && t.status === "live" && (
+                {t.entries.map((e) => {
+                  const koStanding = isKnockout
+                    ? rows.find((r) => r.playerId === e.playerId)
+                    : undefined;
+                  const koActive = activeKoSet?.has(e.playerId) ?? true;
+                  return (
+                    <tr key={e.playerId}>
+                      <td>{e.number || "—"}</td>
                       <td>
                         <button
-                          className="text-button"
-                          disabled={!allDone || busy}
-                          onClick={() => {
-                            if (
-                              confirm(
-                                `${e.name} ${e.withdrawn ? "yeniden eşlendirmeye alınsın" : "sonraki turlardan çekilsin"} mı?`,
-                              )
-                            )
-                              action("player.withdraw", {
-                                tournamentId: t.id,
-                                playerId: e.playerId,
-                                withdrawn: !e.withdrawn,
-                              });
-                          }}
+                          className="player-name"
+                          onClick={() => openPlayer(e.playerId)}
                         >
-                          {e.withdrawn ? "Geri al" : "Çekildi olarak işaretle"}
+                          {e.name}
                         </button>
                       </td>
-                    )}
-                  </tr>
-                ))}
+                      <td>
+                        <Rating
+                          itu={e.itu}
+                          official={e.official}
+                          kind={e.officialType}
+                          officialOnly={!t.countsRating}
+                        />
+                      </td>
+                      <td>{e.seed || "—"}</td>
+                      {!isKnockout && (
+                        <td>{e.joinedRound ?? 1}. turdan itibaren</td>
+                      )}
+                      <td>
+                        <span
+                          className={`pill ${isKnockout && koStanding?.eliminated ? "muted-pill" : ""}`}
+                        >
+                          {e.withdrawn
+                            ? "Çekildi"
+                            : isKnockout
+                              ? (koStanding?.stageLabel ?? "Aktif")
+                              : (e.joinedRound ?? 1) > t.rounds.length
+                                ? `${e.joinedRound}. turu bekliyor`
+                                : "Aktif"}
+                        </span>
+                      </td>
+                      {user && t.status === "live" && (
+                        <td>
+                          {(!isKnockout || koActive) && (
+                            <button
+                              className="text-button"
+                              disabled={!allDone || busy}
+                              onClick={() => {
+                                if (
+                                  confirm(
+                                    `${e.name} ${e.withdrawn ? "yeniden eşlendirmeye alınsın" : "sonraki turlardan çekilsin"} mı?`,
+                                  )
+                                )
+                                  action("player.withdraw", {
+                                    tournamentId: t.id,
+                                    playerId: e.playerId,
+                                    withdrawn: !e.withdrawn,
+                                  });
+                              }}
+                            >
+                              {e.withdrawn
+                                ? "Geri al"
+                                : "Çekildi olarak işaretle"}
+                            </button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -2693,19 +3220,62 @@ function TournamentDesk({
           <div className="card padded">
             <h2>Turnuva kuralları</h2>
             <dl>
+              <dt>Format</dt>
+              <dd>{formatBadge(t)}</dd>
               <dt>Eşlendirme</dt>
-              <dd>FIDE Dutch 2026 · bbpPairings 6.0.0</dd>
-              <dt>Başlangıç sıralaması</dt>
-              <dd>İTÜ Elo → resmî Elo/UKD → geçici referans</dd>
-              <dt>Tur sayısı</dt>
-              <dd>{t.roundsPlanned} (başlangıçta sabit)</dd>
-              <dt>Skor</dt>
-              <dd>Galibiyet 1 · Beraberlik ½ · Mağlubiyet 0</dd>
-              <dt>Geç katılım</dt>
               <dd>
-                Sonraki eşlendirilmemiş tur · kaçırılan turlar 0 puan, rating
-                dışı
+                {isKnockout
+                  ? "FIDE Dünya Kupası sabit eleme ağacı (N+1−x)"
+                  : "FIDE Dutch 2026 · bbpPairings 6.0.0"}
               </dd>
+              {isKnockout && (
+                <>
+                  {t.knockout?.targetSize && (
+                    <>
+                      <dt>Oyuncu kapasitesi</dt>
+                      <dd>{t.knockout.targetSize} oyuncu</dd>
+                    </>
+                  )}
+                  <dt>Maç formatı</dt>
+                  <dd>{matchFormatLabel(koMatchFormat)}</dd>
+                  {koStyle === "single" ? (
+                    <>
+                      <dt>Üçüncülük maçı</dt>
+                      <dd>{t.knockout?.thirdPlaceMatch ? "Var" : "Yok"}</dd>
+                    </>
+                  ) : (
+                    <>
+                      <dt>Büyük Final kuralı</dt>
+                      <dd>
+                        Alt Grup şampiyonu ilk finali kazanırsa rövanş (Reset)
+                      </dd>
+                    </>
+                  )}
+                </>
+              )}
+              <dt>Başlangıç sıralaması</dt>
+              <dd>
+                {t.countsRating
+                  ? "İTÜ Elo → resmî Elo/UKD → geçici referans"
+                  : "Yalnız resmî Elo/UKD (İTÜ Elo kullanılmaz)"}
+              </dd>
+              <dt>Tur sayısı</dt>
+              <dd>
+                {isKnockout
+                  ? `${t.roundsPlanned} (${t.knockout?.bracketSize || bracketSizeFor(Math.max(2, t.entries.length))}’lük ağaç)`
+                  : `${t.roundsPlanned} (başlangıçta sabit)`}
+              </dd>
+              {!isKnockout && (
+                <>
+                  <dt>Skor</dt>
+                  <dd>Galibiyet 1 · Beraberlik ½ · Mağlubiyet 0</dd>
+                  <dt>Geç katılım</dt>
+                  <dd>
+                    Sonraki eşlendirilmemiş tur · kaçırılan turlar 0 puan,
+                    rating dışı
+                  </dd>
+                </>
+              )}
               <dt>Dönem puanları</dt>
               <dd>{t.countsPoints ? "Dahil" : "Hariç"}</dd>
               <dt>İTÜ Elo</dt>
@@ -2719,7 +3289,7 @@ function TournamentDesk({
             <p className="footnote">
               Kulüp turnuvasıdır; resmî FIDE ratingi üretmez.
             </p>
-            {user && allDone && (
+            {user && !isKnockout && allDone && (
               <a
                 className="button secondary small"
                 href={`/api/tournaments/${t.id}/trf`}
@@ -2834,6 +3404,9 @@ function ParticipantPicker({
   dirty,
   changed,
   savedCount,
+  maxPlayers = 200,
+  showCap = false,
+  knockoutPreview,
   onDiscard,
   disabled,
   players,
@@ -2846,6 +3419,9 @@ function ParticipantPicker({
   dirty: boolean;
   changed: boolean;
   savedCount: number;
+  maxPlayers?: number;
+  showCap?: boolean;
+  knockoutPreview?: string;
   onDiscard: () => void;
   disabled: boolean;
   players: Player[];
@@ -2859,6 +3435,7 @@ function ParticipantPicker({
     p.name.toLocaleLowerCase("tr").includes(search.toLocaleLowerCase("tr")),
   );
   const allVisibleSelected = visible.every((p) => selected.has(p.id));
+  const overCap = selected.size > maxPlayers;
   return (
     <div className="card">
       <div className="picker-heading">
@@ -2866,7 +3443,12 @@ function ParticipantPicker({
           <h2>Katılımcılar</h2>
           <p className="muted">Kayıtlı oyuncuları seç, kadroyu kaydet.</p>
         </div>
-        <span className="pill">{selected.size} seçili</span>
+        <div className="picker-pills">
+          {knockoutPreview && <span className="pill">{knockoutPreview}</span>}
+          <span className="pill">
+            {showCap ? `${selected.size} / ${maxPlayers}` : selected.size} seçili
+          </span>
+        </div>
       </div>
       <div className="toolbar inset">
         <SearchBox
@@ -2877,7 +3459,7 @@ function ParticipantPicker({
         <div className="button-group">
           <button
             className="button secondary small"
-            disabled={disabled || saving || selected.size >= 200}
+            disabled={disabled || saving || selected.size >= maxPlayers}
             onClick={() => onNewPlayer([...selected])}
           >
             <Plus size={16} />
@@ -2981,7 +3563,7 @@ function ParticipantPicker({
         )}
         <button
           className="button"
-          disabled={disabled || saving || !dirty}
+          disabled={disabled || saving || !dirty || overCap}
           onClick={async () => {
             setSaving(true);
             await onSave([...selected]);
@@ -3087,13 +3669,17 @@ function PlayerProfile({
         const c = t.ratingChanges.find((c) => c.playerId === p.id);
         return (
           <div className="profile-event" key={t.id}>
-            <span className={r.rank <= 3 ? `medal medal-${r.rank}` : "place"}>
+            <span className={r.rank <= 3 && !r.tied ? `medal medal-${r.rank}` : "place"}>
               {r.rank}
+              {r.tied ? "=" : ""}
             </span>
             <div>
               <strong>{t.name}</strong>
               <small>
-                {date(t.date)} · {fmt(r.score)} puan
+                {date(t.date)} ·{" "}
+                {tournamentFormat(t) === "knockout"
+                  ? (r.stageLabel ?? `${r.rank}. sıra`)
+                  : `${fmt(r.score)} puan`}
               </small>
             </div>
             <b>

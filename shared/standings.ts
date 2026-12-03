@@ -1,14 +1,308 @@
 import {
   F1,
   scoreOf,
+  tournamentFormat,
   type Tournament,
   type Standing,
   type PublicState,
 } from "./types.js";
+import {
+  buildBracketViewModel,
+  gameOutcome,
+  losersRoundTitle,
+  stageNameForSize,
+} from "./knockout.js";
+
+function knockoutStandings(t: Tournament): Standing[] {
+  const vm = buildBracketViewModel(t);
+  const wins = new Map<string, number>();
+  const losses = new Map<string, number>();
+  const scoreMap = new Map<string, number>();
+
+  for (const e of t.entries) {
+    wins.set(e.playerId, 0);
+    losses.set(e.playerId, 0);
+    scoreMap.set(e.playerId, 0);
+  }
+
+  for (const r of t.rounds) {
+    for (const g of r.games) {
+      const out = gameOutcome(g);
+      if (!out.done) continue;
+      if (g.result === "bye") {
+        scoreMap.set(g.white, (scoreMap.get(g.white) ?? 0) + 1);
+      } else if (out.doubleForfeit) {
+        losses.set(g.white, (losses.get(g.white) ?? 0) + 1);
+        if (g.black) losses.set(g.black, (losses.get(g.black) ?? 0) + 1);
+      } else if (out.winnerId) {
+        wins.set(out.winnerId, (wins.get(out.winnerId) ?? 0) + 1);
+        scoreMap.set(out.winnerId, (scoreMap.get(out.winnerId) ?? 0) + 1);
+        if (out.loserId)
+          losses.set(out.loserId, (losses.get(out.loserId) ?? 0) + 1);
+      }
+    }
+  }
+
+  const tierMap = new Map<
+    string,
+    { tier: number; stageLabel: string; eliminated: boolean }
+  >();
+
+  if (t.status === "draft") {
+    for (const e of t.entries) {
+      tierMap.set(e.playerId, {
+        tier: 0,
+        stageLabel: "Hazır",
+        eliminated: false,
+      });
+    }
+  } else if (vm.style === "single") {
+    const thirdPlayers = new Set<string>();
+    if (vm.thirdPlace) {
+      if (vm.thirdPlace.slotA) thirdPlayers.add(vm.thirdPlace.slotA.playerId);
+      if (vm.thirdPlace.slotB) thirdPlayers.add(vm.thirdPlace.slotB.playerId);
+    }
+
+    if (vm.championId) {
+      tierMap.set(vm.championId, {
+        tier: 1000,
+        stageLabel: "Şampiyon",
+        eliminated: false,
+      });
+    }
+    if (vm.runnerUpId) {
+      tierMap.set(vm.runnerUpId, {
+        tier: 900,
+        stageLabel: "Finalist",
+        eliminated: true,
+      });
+    }
+    if (vm.thirdPlace) {
+      if (vm.thirdPlace.status === "done") {
+        if (vm.thirdPlace.winner) {
+          tierMap.set(vm.thirdPlace.winner.playerId, {
+            tier: 800,
+            stageLabel: "3. sıra",
+            eliminated: true,
+          });
+        }
+        if (vm.thirdPlace.loser) {
+          tierMap.set(vm.thirdPlace.loser.playerId, {
+            tier: 700,
+            stageLabel: "4. sıra",
+            eliminated: true,
+          });
+        }
+        if (vm.thirdPlace.game?.result === "--") {
+          for (const pid of [
+            vm.thirdPlace.game.white,
+            vm.thirdPlace.game.black,
+          ]) {
+            if (pid && !tierMap.has(pid))
+              tierMap.set(pid, {
+                tier: 700,
+                stageLabel: "3.’lük Maçı",
+                eliminated: true,
+              });
+          }
+        }
+      } else {
+        for (const pid of thirdPlayers) {
+          if (!tierMap.has(pid)) {
+            tierMap.set(pid, {
+              tier: 750,
+              stageLabel: "3.’lük Maçı",
+              eliminated: false,
+            });
+          }
+        }
+      }
+    }
+
+    // Track eliminations in earlier rounds (W1..Wk).
+    vm.winners.forEach((col, rIdx) => {
+      const remaining = Math.max(2, Math.round(vm.bracketSize / 2 ** rIdx));
+      const label = stageNameForSize(remaining);
+      for (const node of col.nodes) {
+        if (node.status !== "done" || !node.game) continue;
+        if (node.game.result === "--") {
+          for (const pid of [node.game.white, node.game.black]) {
+            if (pid && !tierMap.has(pid)) {
+              tierMap.set(pid, {
+                tier: (rIdx + 1) * 10,
+                stageLabel: label,
+                eliminated: true,
+              });
+            }
+          }
+        } else if (node.loser && !tierMap.has(node.loser.playerId)) {
+          tierMap.set(node.loser.playerId, {
+            tier: (rIdx + 1) * 10,
+            stageLabel: label,
+            eliminated: true,
+          });
+        }
+      }
+    });
+
+    // Still-active players in live tournament.
+    for (const e of t.entries) {
+      if (tierMap.has(e.playerId)) continue;
+      let highestRound = 0;
+      vm.winners.forEach((col, rIdx) => {
+        for (const node of col.nodes) {
+          if (
+            node.slotA?.playerId === e.playerId ||
+            node.slotB?.playerId === e.playerId
+          ) {
+            highestRound = Math.max(highestRound, rIdx);
+          }
+        }
+      });
+      tierMap.set(e.playerId, {
+        tier: 500 + highestRound * 10,
+        stageLabel: "Devam ediyor",
+        eliminated: false,
+      });
+    }
+  } else {
+    // Double Elimination
+    if (vm.complete) {
+      if (vm.championId) {
+        tierMap.set(vm.championId, {
+          tier: 1000,
+          stageLabel: "Şampiyon",
+          eliminated: false,
+        });
+      }
+      if (vm.runnerUpId) {
+        tierMap.set(vm.runnerUpId, {
+          tier: 900,
+          stageLabel: "Finalist",
+          eliminated: true,
+        });
+      }
+    }
+
+    // Check double forfeit in GF / GF-R.
+    for (const node of [vm.grandFinalReset, vm.grandFinal]) {
+      if (node?.status === "done" && node.game?.result === "--") {
+        for (const pid of [node.game.white, node.game.black]) {
+          if (pid && !tierMap.has(pid)) {
+            tierMap.set(pid, {
+              tier: 850,
+              stageLabel: "Büyük Final",
+              eliminated: true,
+            });
+          }
+        }
+      }
+    }
+
+    // Track Losers Bracket eliminations from deepest round back to L1.
+    const totalLb = vm.losers.length;
+    for (let lIdx = totalLb - 1; lIdx >= 0; lIdx--) {
+      const col = vm.losers[lIdx];
+      const baseLabel = losersRoundTitle(vm.bracketSize, lIdx + 1);
+      const label =
+        lIdx === totalLb - 1
+          ? "3. sıra"
+          : lIdx === totalLb - 2
+            ? "4. sıra"
+            : baseLabel;
+      for (const node of col.nodes) {
+        if (node.status !== "done" || !node.game) continue;
+        if (node.game.result === "--") {
+          for (const pid of [node.game.white, node.game.black]) {
+            if (pid && !tierMap.has(pid)) {
+              tierMap.set(pid, {
+                tier: (lIdx + 1) * 10,
+                stageLabel: label,
+                eliminated: true,
+              });
+            }
+          }
+        } else if (node.loser && !tierMap.has(node.loser.playerId)) {
+          tierMap.set(node.loser.playerId, {
+            tier: (lIdx + 1) * 10,
+            stageLabel: label,
+            eliminated: true,
+          });
+        }
+      }
+    }
+
+    // Check direct double-forfeit eliminations in Winners Bracket.
+    vm.winners.forEach((col, rIdx) => {
+      for (const node of col.nodes) {
+        if (node.status === "done" && node.game?.result === "--") {
+          for (const pid of [node.game.white, node.game.black]) {
+            if (pid && !tierMap.has(pid)) {
+              tierMap.set(pid, {
+                tier: (rIdx + 1) * 5,
+                stageLabel: col.title,
+                eliminated: true,
+              });
+            }
+          }
+        }
+      }
+    });
+
+    // Still-active players in live double elimination.
+    for (const e of t.entries) {
+      if (tierMap.has(e.playerId)) continue;
+      const lossCount = losses.get(e.playerId) ?? 0;
+      const winCount = wins.get(e.playerId) ?? 0;
+      tierMap.set(e.playerId, {
+        tier: 500 + (lossCount === 0 ? 100 : 0) + winCount,
+        stageLabel: lossCount === 0 ? "Üst Grup" : "Alt Grup",
+        eliminated: false,
+      });
+    }
+  }
+
+  const rows: (Standing & { _tier: number })[] = t.entries.map((e) => {
+    const info = tierMap.get(e.playerId) ?? {
+      tier: 0,
+      stageLabel: "—",
+      eliminated: false,
+    };
+    return {
+      playerId: e.playerId,
+      name: e.name,
+      number: e.number,
+      score: scoreMap.get(e.playerId) ?? 0,
+      bh: 0,
+      bhCut: 0,
+      sb: 0,
+      rank: 0,
+      tied: false,
+      itu: e.itu,
+      official: e.official,
+      officialType: e.officialType,
+      stageLabel: info.stageLabel,
+      eliminated: info.eliminated,
+      matchWins: wins.get(e.playerId) ?? 0,
+      matchLosses: losses.get(e.playerId) ?? 0,
+      _tier: info.tier,
+    };
+  });
+
+  rows.sort((a, b) => b._tier - a._tier || a.number - b.number);
+  rows.forEach((r) => {
+    const group = rows.filter((x) => x._tier === r._tier);
+    r.tied = group.length > 1;
+    r.rank = rows.findIndex((x) => x._tier === r._tier) + 1;
+  });
+
+  return rows.map(({ _tier: _ignored, ...standing }) => standing);
+}
 
 // FIDE C.07, effective March 2026, art. 16. All unplayed rounds are
 // represented explicitly, including post-withdrawal zero-point absences.
 export function standings(t: Tournament): Standing[] {
+  if (tournamentFormat(t) === "knockout") return knockoutStandings(t);
   const records = new Map(
     t.entries.map((e) => [
       e.playerId,
@@ -141,7 +435,9 @@ export function championship(state: PublicState, semester: string) {
   for (const t of state.tournaments.filter(
     (t) => t.status === "finished" && t.countsPoints && t.semester === semester,
   )) {
-    standings(t).forEach((r, i) => {
+    const table = standings(t);
+    const isKnockout = tournamentFormat(t) === "knockout";
+    table.forEach((r, i) => {
       const row = totals.get(r.playerId) ?? {
         playerId: r.playerId,
         name: state.players.find((p) => p.id === r.playerId)?.name ?? r.name,
@@ -150,10 +446,18 @@ export function championship(state: PublicState, semester: string) {
         wins: 0,
         places: [],
       };
-      row.points += F1[i] ?? 0;
+      if (isKnockout && r.tied) {
+        const start = r.rank - 1;
+        const groupSize = table.filter((x) => x.rank === r.rank).length;
+        let sum = 0;
+        for (let k = start; k < start + groupSize; k++) sum += F1[k] ?? 0;
+        row.points += Math.round((sum / groupSize) * 10) / 10;
+      } else {
+        row.points += F1[i] ?? 0;
+      }
       row.events++;
-      row.wins += i === 0 ? 1 : 0;
-      row.places.push(i + 1);
+      row.wins += r.rank === 1 && !r.tied ? 1 : 0;
+      row.places.push(r.rank);
       totals.set(r.playerId, row);
     });
   }

@@ -778,3 +778,521 @@
 .settings-grid .settings-create > summary.button:not(.secondary) {
   color: #fff;
 }
+
+
+/* ── Knockout (Kupa / Eleme) UI ─────────────────────────────────────────── */
+.format-segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.format-segmented button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.format-segmented button:hover {
+  background: var(--hover);
+}
+.format-segmented button.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.format-segmented button strong {
+  font-size: 14px;
+}
+.format-segmented button small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.knockout-form-panel {
+  margin: 10px 0 4px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--hover);
+}
+.knockout-form-panel .form-row {
+  margin-top: 0;
+}
+.knockout-panel-note {
+  margin: 8px 0 0;
+}
+.auto-rounds-box {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px dashed var(--border);
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.picker-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.seed-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-right: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ko-section-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ko-section-pill.losers {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.ko-section-pill.final,
+.ko-section-pill.reset {
+  background: var(--gold);
+  color: #fffbf5;
+}
+.ko-section-pill.third {
+  background: var(--hover);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.champion-pill {
+  background: var(--gold) !important;
+  color: #fffbf5 !important;
+  font-weight: 700;
+}
+
+/* Knockout Result Editor */
+.pairings-table.ko-two-game-table .result-col {
+  width: 248px;
+  min-width: 224px;
+}
+.ko-result-editor {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 204px;
+}
+.ko-legs-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: nowrap;
+  justify-content: center;
+}
+.ko-leg-field {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.ko-leg-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ko-leg-label .piece-dot {
+  width: 8px;
+  height: 8px;
+  margin: 0;
+}
+.ko-leg-select {
+  width: 96px !important;
+  min-width: 90px !important;
+  padding: 6px 8px !important;
+  font-size: 13px !important;
+}
+.ko-armageddon-row {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+.ko-armageddon-select {
+  width: 204px !important;
+  max-width: 100%;
+  font-size: 12.5px !important;
+  padding: 6px 8px !important;
+}
+.ko-armageddon-select.needs-tiebreak {
+  border-color: var(--gold) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 25%, transparent);
+}
+.ko-result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.ko-match-total {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--muted);
+}
+.ko-match-total.decided {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ko-byes-strip {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.projection-bracket-tag {
+  display: block;
+  font-size: 9px;
+  line-height: 1.1;
+  font-weight: 600;
+  opacity: 0.8;
+  margin-top: 2px;
+}
+
+/* Bracket Tree View */
+.bracket-container {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.bracket-toolbar {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bracket-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.bracket-search {
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+.pairings-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bracket-section-tabs {
+  margin: 0;
+}
+
+.bracket-champion-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--gold) 22%, var(--surface)),
+    var(--surface)
+  );
+  border: 1.5px solid var(--gold);
+  color: var(--text);
+  font-size: 14px;
+}
+.bracket-champion-strip svg {
+  color: var(--gold);
+  flex-shrink: 0;
+}
+
+.bracket-card-shell {
+  overflow: hidden;
+}
+.bracket-double-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.bracket-section-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--hover);
+}
+.bracket-section-banner strong {
+  font-size: 14px;
+}
+.bracket-section-banner small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.bracket-section-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.bracket-section-title h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.bracket-section-title small {
+  color: var(--muted);
+}
+.bracket-section-title svg {
+  color: var(--gold);
+}
+.bracket-gf-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.bracket-gf-grid .bracket-card {
+  width: 260px;
+}
+
+.bracket-scroll {
+  overflow-x: auto;
+  overflow-y: visible;
+  padding: 16px;
+  -webkit-overflow-scrolling: touch;
+}
+.bracket-tree {
+  display: flex;
+  align-items: stretch;
+  gap: 28px;
+  width: max-content;
+  min-width: 100%;
+}
+.bracket-col {
+  display: flex;
+  flex-direction: column;
+  width: 226px;
+  flex-shrink: 0;
+}
+.bracket-col-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 4px 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.bracket-col-head strong {
+  font-size: 13px;
+  color: var(--text);
+}
+.bracket-col-head small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.bracket-col-nodes {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 10px;
+}
+.bracket-node-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+/* Horizontal connector stub toward next round on winners tree */
+.bracket-tree.winners .bracket-col:not(.last-col) .bracket-node-wrap::after {
+  content: "";
+  position: absolute;
+  right: -14px;
+  top: 50%;
+  width: 14px;
+  height: 1.5px;
+  background: var(--border);
+}
+.bracket-tree.winners .bracket-col:not(:first-child) .bracket-node-wrap::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  width: 14px;
+  height: 1.5px;
+  background: var(--border);
+}
+
+.bracket-card {
+  width: 100%;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+  transition: opacity 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.bracket-card.phantom {
+  visibility: hidden;
+  min-height: 62px;
+  border: none;
+  background: none;
+}
+.bracket-card.is-bye {
+  opacity: 0.78;
+}
+.bracket-card.dimmed {
+  opacity: 0.28;
+}
+.bracket-card.card-hit {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 30%, transparent);
+}
+.bracket-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 8px;
+  background: var(--hover);
+  border-bottom: 1px solid var(--border);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.bracket-arm-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--gold);
+  color: #fffbf5;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+.bracket-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #c77b2a;
+}
+
+.bracket-slot {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+}
+.bracket-slot.bottom {
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+.bracket-slot.slot-winner {
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+  font-weight: 700;
+}
+.bracket-slot.slot-loser {
+  opacity: 0.62;
+}
+.bracket-slot.highlighted {
+  background: color-mix(in srgb, var(--gold) 24%, var(--surface));
+}
+.bracket-seed {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.bracket-player-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bracket-player-btn:hover .bracket-player-name {
+  text-decoration: underline;
+}
+.bracket-player-btn .piece-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  margin: 0;
+}
+.bracket-player-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bracket-placeholder {
+  color: var(--muted);
+  font-style: italic;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bracket-score {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding-left: 4px;
+  color: var(--text);
+}
+.bracket-score.arm-win {
+  color: var(--gold);
+}
+
+.bracket-third-wrap {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+.bracket-third-heading {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+@media (max-width: 760px) {
+  .format-segmented {
+    grid-template-columns: 1fr;
+  }
+  .ko-result-editor {
+    min-width: 0;
+    width: 100%;
+  }
+}

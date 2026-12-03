@@ -7,6 +7,7 @@ export default defineConfig({
     "late-entry.spec.ts",
     "online-sandbox.spec.ts",
     "rating-draft-ui.spec.ts",
+    "knockout-ui.spec.ts",
   ],
   fullyParallel: false,
   workers: 1,

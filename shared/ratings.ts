@@ -4,6 +4,7 @@ import {
   type State,
   type Tournament,
   type Policy,
+  type Result,
 } from "./types.js";
 
 export function expected(a: number, b: number) {
@@ -64,7 +65,12 @@ export function rebuildRatings(
     t.ratingChanges = t.entries.map((e) => {
       const current = ratings.get(e.playerId)!;
       const games = t.rounds
-        .flatMap((r) => r.games)
+        .flatMap((r) =>
+          r.games.flatMap(
+            (g): { white: string; black: string | null; result: Result | null }[] =>
+              g.legs ?? [g],
+          ),
+        )
         .filter(
           (g) =>
             played(g.result) &&

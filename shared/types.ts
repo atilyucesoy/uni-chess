@@ -20,6 +20,29 @@ export const DEFAULT_POLICY: Policy = {
 export const F1 = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 export type Result =
   "1-0" | "0-1" | "1/2" | "+-" | "-+" | "--" | "bye" | "absent";
+export type LegResult = Exclude<Result, "bye" | "absent">;
+export type TournamentFormat = "swiss" | "knockout";
+export type KnockoutStyle = "single" | "double";
+export type MatchFormat = "single-game" | "two-game";
+export type BracketSection = "winners" | "losers" | "final" | "reset" | "third";
+export interface KnockoutConfig {
+  style: KnockoutStyle;
+  matchFormat: MatchFormat;
+  thirdPlaceMatch: boolean;
+  // Organizer-chosen power-of-2 player capacity (e.g. 16, 32, 64, 128).
+  targetSize?: number;
+  // Smallest power of 2 >= entries.length, locked when Round 1 starts (0 while draft).
+  bracketSize: number;
+}
+export interface MatchLeg {
+  white: string;
+  black: string;
+  result: LegResult | null;
+}
+export interface TiebreakResult {
+  winner: string;
+  kind: "armageddon" | "tiebreak";
+}
 export interface Player {
   id: string;
   name: string;
@@ -49,9 +72,17 @@ export interface Game {
   white: string;
   black: string | null;
   result: Result | null;
+  // Knockout-only optional metadata (absent on Swiss games).
+  matchId?: string;
+  bracket?: BracketSection;
+  slotA?: number;
+  slotB?: number;
+  legs?: MatchLeg[];
+  tiebreak?: TiebreakResult | null;
 }
 export interface Round {
   number: number;
+  label?: string;
   games: Game[];
   trf: string;
   engine: string;
@@ -72,6 +103,9 @@ export interface Tournament {
   timeControl: string;
   // Retained only for backwards-compatible historical backups.
   variant?: string;
+  // Missing on legacy tournaments = "swiss".
+  format?: TournamentFormat;
+  knockout?: KnockoutConfig;
   countsPoints: boolean;
   countsRating: boolean;
   status: "draft" | "live" | "finished";
@@ -98,6 +132,11 @@ export interface Standing {
   itu: number | null;
   official: number | null;
   officialType: "ELO" | "UKD";
+  // Knockout-only optional display fields.
+  stageLabel?: string;
+  eliminated?: boolean;
+  matchWins?: number;
+  matchLosses?: number;
 }
 export interface Audit {
   at: string;
@@ -166,12 +205,27 @@ export function effectiveRating(
 ) {
   return p.itu ?? p.official ?? reference;
 }
+// When a tournament does not include İTÜ Elo (countsRating === false), ignore
+// İTÜ Elo completely and seed strictly by the player's official rating (unrated = 0).
+export function tournamentSeedRating(
+  p: Pick<Player, "itu" | "official">,
+  reference: number,
+  countsRating: boolean,
+) {
+  if (!countsRating) return p.official ?? 0;
+  return effectiveRating(p, reference);
+}
 export function scoreOf(result: Result | null, white: boolean): number {
   if (result === "bye") return white ? 1 : 0;
   if (result === "1/2") return 0.5;
   if (result === "1-0" || result === "+-") return white ? 1 : 0;
   if (result === "0-1" || result === "-+") return white ? 0 : 1;
   return 0;
+}
+export function tournamentFormat(
+  t: Pick<Tournament, "format">,
+): TournamentFormat {
+  return t.format ?? "swiss";
 }
 export function played(result: Result | null) {
   return result === "1-0" || result === "0-1" || result === "1/2";

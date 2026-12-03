@@ -1,13 +1,27 @@
 import { randomUUID, randomInt } from "node:crypto";
 import { z } from "zod";
 import {
-  effectiveRating,
+  tournamentSeedRating,
+  tournamentFormat,
   type State,
   type Tournament,
   type Result,
+  type MatchLeg,
+  type TiebreakResult,
 } from "../shared/types.js";
 import { standings } from "../shared/standings.js";
 import { rebuildRatings, type RatingBaseline } from "../shared/ratings.js";
+import {
+  activeKnockoutPlayers,
+  bracketSizeFor,
+  expectedLegsCount,
+  isKnockoutComplete,
+  isPowerOfTwo,
+  needsGrandFinalReset,
+  pairKnockout,
+  plannedRoundsFor,
+  resolveKnockoutMatch,
+} from "../shared/knockout.js";
 import { pair } from "./engine.js";
 function seedOrder(t: Tournament) {
   t.entries.sort(
@@ -36,16 +50,52 @@ const playerSchema = z.object({
   official: rating.nullable(),
   officialType: z.enum(["ELO", "UKD"]),
 });
-const tournamentSchema = z.object({
-  name: text,
-  date: z.iso.date(),
-  semester: text.optional(),
-  roundsPlanned: z.number().int().min(1).max(15),
-  timeControl: text,
-  variant: z.literal("standard").default("standard"),
-  countsPoints: z.boolean(),
-  countsRating: z.boolean(),
+const knockoutInputSchema = z.object({
+  style: z.enum(["single", "double"]),
+  matchFormat: z.enum(["single-game", "two-game"]),
+  thirdPlaceMatch: z.boolean().default(true),
+  targetSize: z
+    .number()
+    .int()
+    .min(2)
+    .max(256)
+    .refine(isPowerOfTwo, "Oyuncu sayısı 2’nin kuvveti olmalı (4, 8, 16, 32, 64, 128, 256).")
+    .optional(),
 });
+const tournamentSchema = z
+  .object({
+    name: text,
+    date: z.iso.date(),
+    semester: text.optional(),
+    format: z.enum(["swiss", "knockout"]).default("swiss"),
+    roundsPlanned: z.number().int().min(1).max(20).optional(),
+    knockout: knockoutInputSchema.optional(),
+    timeControl: text,
+    variant: z.literal("standard").default("standard"),
+    countsPoints: z.boolean(),
+    countsRating: z.boolean(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.format === "swiss") {
+      if (
+        val.roundsPlanned === undefined ||
+        val.roundsPlanned < 1 ||
+        val.roundsPlanned > 15
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["roundsPlanned"],
+          message: "İsviçre sistemi için tur sayısı 1 ile 15 arasında olmalı.",
+        });
+      }
+    } else if (!val.knockout) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["knockout"],
+        message: "Eleme turnuvası ayarları gerekli.",
+      });
+    }
+  });
 function requireThat(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -218,9 +268,34 @@ export async function applyAction(
       state.semesters.includes(semester),
       "Önce bu dönemi Kulüp ayarları'ndan oluşturun.",
     );
+    const isKnockout = input.format === "knockout";
+    const targetSize = isKnockout ? input.knockout!.targetSize : undefined;
     state.tournaments.push({
-      ...input,
+      name: input.name,
+      date: input.date,
       semester,
+      format: input.format,
+      roundsPlanned: isKnockout
+        ? targetSize
+          ? plannedRoundsFor(targetSize, input.knockout!.style)
+          : 1
+        : input.roundsPlanned!,
+      knockout: isKnockout
+        ? {
+            style: input.knockout!.style,
+            matchFormat: input.knockout!.matchFormat,
+            thirdPlaceMatch:
+              input.knockout!.style === "single"
+                ? input.knockout!.thirdPlaceMatch
+                : false,
+            ...(targetSize ? { targetSize } : {}),
+            bracketSize: 0,
+          }
+        : undefined,
+      timeControl: input.timeControl,
+      variant: input.variant,
+      countsPoints: input.countsPoints,
+      countsRating: input.countsRating,
       id: randomUUID(),
       status: "draft",
       entries: [],
@@ -241,12 +316,20 @@ export async function applyAction(
       t.status === "draft" && t.rounds.length === 0,
       "İlk tur eşlendirildikten sonra geç katılımı kullanın.",
     );
+    const isKnockout = tournamentFormat(t) === "knockout";
+    const maxEntries = isKnockout ? (t.knockout?.targetSize ?? 256) : 200;
     const input = z
       .object({
         newPlayer: playerSchema,
-        playerIds: z.array(z.string()).max(199),
+        playerIds: z.array(z.string()).max(255),
       })
       .parse(p);
+    requireThat(
+      input.playerIds.length + 1 <= maxEntries,
+      isKnockout && t.knockout?.targetSize
+        ? `Bu kupa en fazla ${t.knockout.targetSize} oyuncu içerebilir. Daha fazla oyuncu için Turnuva ayarları'ndan kapasiteyi büyütün.`
+        : "Turnuva en fazla 200 oyuncu içerebilir.",
+    );
     requireThat(
       new Set(input.playerIds).size === input.playerIds.length,
       "Aynı oyuncu iki kez eklenemez.",
@@ -281,8 +364,8 @@ export async function applyAction(
       name: p.name,
       official: p.official,
       officialType: p.officialType,
-      itu: p.itu,
-      seed: effectiveRating(p, state.policy.reference),
+      itu: t.countsRating ? p.itu : null,
+      seed: tournamentSeedRating(p, state.policy.reference, t.countsRating),
       number: 0,
       withdrawn: false,
       joinedRound: 1,
@@ -291,9 +374,21 @@ export async function applyAction(
     // above cannot leave an orphan profile or discard the user's unsaved picks.
     state.players.push(player);
     t.entries = entries;
+    if (tournamentFormat(t) === "knockout" && t.knockout) {
+      t.roundsPlanned =
+        t.entries.length >= 2
+          ? plannedRoundsFor(t.entries.length, t.knockout.style)
+          : t.knockout.targetSize
+            ? plannedRoundsFor(t.knockout.targetSize, t.knockout.style)
+            : 1;
+    }
     return;
   }
   if (action === "tournament.lateEntry") {
+    requireThat(
+      tournamentFormat(t) !== "knockout",
+      "Kupa (eleme) turnuvalarında ilk tur başladıktan sonra geç katılım eklenemez.",
+    );
     requireThat(
       t.status === "live",
       "Geç katılım yalnız devam eden turnuvaya eklenebilir.",
@@ -362,8 +457,8 @@ export async function applyAction(
         name: player.name,
         official: player.official,
         officialType: player.officialType,
-        itu: player.itu,
-        seed: effectiveRating(player, t.policy.reference),
+        itu: t.countsRating ? player.itu : null,
+        seed: tournamentSeedRating(player, t.policy.reference, t.countsRating),
         number: 0,
         withdrawn: false,
         joinedRound,
@@ -383,7 +478,58 @@ export async function applyAction(
     const input = tournamentSchema.parse(p);
     const semester = input.semester ?? t.semester;
     requireThat(state.semesters.includes(semester), "Dönem bulunamadı.");
-    Object.assign(t, input, { semester });
+    const isKnockout = input.format === "knockout";
+    t.name = input.name;
+    t.date = input.date;
+    t.semester = semester;
+    t.format = input.format;
+    t.timeControl = input.timeControl;
+    t.variant = input.variant;
+    t.countsPoints = input.countsPoints;
+    t.countsRating = input.countsRating;
+    for (const e of t.entries) {
+      const player = state.players.find((x) => x.id === e.playerId);
+      if (player) {
+        e.itu = t.countsRating ? player.itu : null;
+        e.seed = tournamentSeedRating(
+          player,
+          state.policy.reference,
+          t.countsRating,
+        );
+      }
+    }
+    if (isKnockout) {
+      const targetSize = input.knockout!.targetSize;
+      if (targetSize !== undefined) {
+        requireThat(
+          t.entries.length <= targetSize,
+          `Kayıtlı ${t.entries.length} oyuncu seçilen ${targetSize} kişilik kapasiteden fazla.`,
+        );
+      }
+      t.knockout = {
+        style: input.knockout!.style,
+        matchFormat: input.knockout!.matchFormat,
+        thirdPlaceMatch:
+          input.knockout!.style === "single"
+            ? input.knockout!.thirdPlaceMatch
+            : false,
+        ...(targetSize ? { targetSize } : {}),
+        bracketSize: 0,
+      };
+      t.roundsPlanned =
+        t.entries.length >= 2
+          ? plannedRoundsFor(t.entries.length, t.knockout.style)
+          : targetSize
+            ? plannedRoundsFor(targetSize, t.knockout.style)
+            : 1;
+    } else {
+      requireThat(
+        t.entries.length <= 200,
+        "İsviçre sistemi turnuvası en fazla 200 oyuncu içerebilir.",
+      );
+      t.knockout = undefined;
+      t.roundsPlanned = input.roundsPlanned!;
+    }
     return;
   }
   if (action === "tournament.entries") {
@@ -391,7 +537,15 @@ export async function applyAction(
       t.status === "draft",
       "Oyuncular yalnız turnuva başlamadan eklenebilir.",
     );
-    const ids = z.array(z.string()).max(200).parse(p.playerIds);
+    const isKnockout = tournamentFormat(t) === "knockout";
+    const maxEntries = isKnockout ? (t.knockout?.targetSize ?? 256) : 200;
+    const ids = z.array(z.string()).max(256).parse(p.playerIds);
+    requireThat(
+      ids.length <= maxEntries,
+      isKnockout && t.knockout?.targetSize
+        ? `Bu kupa en fazla ${t.knockout.targetSize} oyuncu içerebilir. Daha fazla oyuncu için Turnuva ayarları'ndan kapasiteyi büyütün.`
+        : "Turnuva en fazla 200 oyuncu içerebilir.",
+    );
     requireThat(
       new Set(ids).size === ids.length,
       "Aynı oyuncu iki kez eklenemez.",
@@ -409,25 +563,44 @@ export async function applyAction(
         name: player.name,
         official: player.official,
         officialType: player.officialType,
-        itu: player.itu,
-        seed: effectiveRating(player, state.policy.reference),
+        itu: t.countsRating ? player.itu : null,
+        seed: tournamentSeedRating(player, state.policy.reference, t.countsRating),
         number: 0,
         withdrawn: false,
         joinedRound: 1,
       };
     });
+    if (isKnockout && t.knockout) {
+      t.roundsPlanned =
+        t.entries.length >= 2
+          ? plannedRoundsFor(t.entries.length, t.knockout.style)
+          : t.knockout.targetSize
+            ? plannedRoundsFor(t.knockout.targetSize, t.knockout.style)
+            : 1;
+    }
     return;
   }
   if (action === "round.generate") {
     active(t);
-    requireThat(
-      t.rounds.length < t.roundsPlanned,
-      "Planlanan tüm turlar oynandı.",
-    );
+    const isKnockout = tournamentFormat(t) === "knockout";
+    const triggeringReset =
+      isKnockout && t.status === "live" && completed(t) && needsGrandFinalReset(t);
     requireThat(
       !t.rounds.length || completed(t),
       "Önce tüm tur sonuçlarını girin.",
     );
+    if (!triggeringReset) {
+      requireThat(
+        t.status === "draft" || t.rounds.length < t.roundsPlanned,
+        "Planlanan tüm turlar oynandı.",
+      );
+      if (isKnockout && t.status === "live") {
+        requireThat(
+          !isKnockoutComplete(t),
+          "Turnuvanın tüm maçları tamamlandı.",
+        );
+      }
+    }
     if (t.status === "draft") {
       requireThat(t.entries.length >= 2, "En az iki oyuncu gerekli.");
       requireThat(
@@ -438,34 +611,61 @@ export async function applyAction(
         "Aynı anda yalnız bir Elo turnuvası devam edebilir.",
       );
       t.policy = { ...state.policy };
-      // Refresh once at start, never mid-tournament. ITU rating always takes priority.
+      // Refresh once at start, never mid-tournament.
+      // Rated events prioritize İTÜ Elo; unrated events ignore İTÜ Elo and seed by official rating only.
       for (const e of t.entries) {
         const player = state.players.find((x) => x.id === e.playerId)!;
         Object.assign(e, {
           name: player.name,
-          itu: player.itu,
+          itu: t.countsRating ? player.itu : null,
           official: player.official,
           officialType: player.officialType,
-          seed: effectiveRating(player, t.policy.reference),
+          seed: tournamentSeedRating(
+            player,
+            t.policy.reference,
+            t.countsRating,
+          ),
         });
       }
       seedOrder(t);
+      if (isKnockout && t.knockout) {
+        t.knockout.bracketSize = bracketSizeFor(t.entries.length);
+        t.roundsPlanned = plannedRoundsFor(t.entries.length, t.knockout.style);
+      }
       t.status = "live";
+    } else if (triggeringReset) {
+      t.roundsPlanned = t.rounds.length + 1;
     }
-    requireThat(
-      t.entries.filter(
-        (x) => !x.withdrawn && (x.joinedRound ?? 1) <= t.rounds.length + 1,
-      ).length >= 2,
-      "En az iki aktif oyuncu gerekli.",
-    );
-    const pairing = await pair(t);
-    t.rounds.push({ number: t.rounds.length + 1, ...pairing });
+    if (!isKnockout) {
+      requireThat(
+        t.entries.filter(
+          (x) => !x.withdrawn && (x.joinedRound ?? 1) <= t.rounds.length + 1,
+        ).length >= 2,
+        "En az iki aktif oyuncu gerekli.",
+      );
+      const pairing = await pair(t);
+      t.rounds.push({ number: t.rounds.length + 1, ...pairing });
+    } else {
+      const pairing = pairKnockout(t);
+      t.rounds.push({ number: t.rounds.length + 1, ...pairing });
+    }
     t.lotOrder = [];
     return;
   }
   if (action === "round.results.save") {
     active(t);
     const result = z.enum(["1-0", "0-1", "1/2", "+-", "-+", "--"]).nullable();
+    const legSchema = z.object({
+      white: z.string(),
+      black: z.string(),
+      result,
+    });
+    const tiebreakSchema = z
+      .object({
+        winner: z.string(),
+        kind: z.enum(["armageddon", "tiebreak"]).default("armageddon"),
+      })
+      .nullable();
     const input = z
       .object({
         round: z.number().int(),
@@ -477,16 +677,21 @@ export async function applyAction(
               black: z.string(),
               previous: result,
               result,
+              legs: z.array(legSchema).min(1).max(2).optional(),
+              previousLegs: z.array(legSchema).min(1).max(2).optional(),
+              tiebreak: tiebreakSchema.optional(),
+              previousTiebreak: tiebreakSchema.optional(),
             }),
           )
           .min(1)
-          .max(100),
+          .max(150),
       })
       .parse(p);
     requireThat(
       input.round === t.rounds.length,
       "Sonuçlar yalnız güncel tur için kaydedilebilir.",
     );
+    const isKnockout = tournamentFormat(t) === "knockout";
     const seen = new Set<number>();
     const updates = input.changes.map((change) => {
       requireThat(!seen.has(change.board), "Bir masa iki kez gönderildi.");
@@ -496,13 +701,89 @@ export async function applyAction(
         game && game.white === change.white && game.black === change.black,
         `Masa ${change.board} eşlendirmesi değişti. Güncel turu kontrol edin.`,
       );
+      if (isKnockout && t.knockout) {
+        const expectedLegs = expectedLegsCount(t.knockout.matchFormat);
+        const legs: MatchLeg[] =
+          change.legs ??
+          (expectedLegs === 1
+            ? [{ white: game.white, black: game.black, result: change.result }]
+            : []);
+        requireThat(
+          legs.length === expectedLegs,
+          `Masa ${change.board} için ${expectedLegs} oyun sonucu gerekli.`,
+        );
+        requireThat(
+          legs[0].white === game.white && legs[0].black === game.black,
+          `Masa ${change.board} 1. oyun renkleri eşleşmiyor.`,
+        );
+        if (expectedLegs === 2) {
+          requireThat(
+            legs[1].white === game.black && legs[1].black === game.white,
+            `Masa ${change.board} 2. oyun renkleri eşleşmiyor.`,
+          );
+        }
+        const tiebreak: TiebreakResult | null = change.tiebreak ?? null;
+        if (tiebreak) {
+          requireThat(
+            tiebreak.winner === game.white || tiebreak.winner === game.black,
+            `Masa ${change.board} Armageddon kazananı geçersiz.`,
+          );
+        }
+        if (change.previousLegs !== undefined) {
+          const currentSnap = JSON.stringify({
+            legs: game.legs ?? null,
+            tiebreak: game.tiebreak ?? null,
+          });
+          const prevSnap = JSON.stringify({
+            legs: change.previousLegs,
+            tiebreak: change.previousTiebreak ?? null,
+          });
+          const nextSnap = JSON.stringify({
+            legs,
+            tiebreak,
+          });
+          requireThat(
+            currentSnap === prevSnap || currentSnap === nextSnap,
+            `Masa ${change.board} sonucu başka bir yönetici tarafından değiştirildi. Güncel sonucu kontrol edin.`,
+          );
+        } else {
+          requireThat(
+            game.result === change.previous || game.result === change.result,
+            `Masa ${change.board} sonucu başka bir yönetici tarafından değiştirildi. Güncel sonucu kontrol edin.`,
+          );
+        }
+        const summary = resolveKnockoutMatch(
+          game.white,
+          game.black,
+          t.knockout.matchFormat,
+          legs,
+          tiebreak,
+        );
+        return {
+          game,
+          result: summary.result,
+          legs,
+          tiebreak: summary.needsTiebreak ? tiebreak : null,
+        };
+      }
       requireThat(
         game.result === change.previous || game.result === change.result,
         `Masa ${change.board} sonucu başka bir yönetici tarafından değiştirildi. Güncel sonucu kontrol edin.`,
       );
-      return { game, result: change.result };
+      return {
+        game,
+        result: change.result,
+        legs: undefined,
+        tiebreak: undefined,
+      };
     });
-    for (const update of updates) update.game.result = update.result;
+    for (const update of updates) {
+      update.game.result = update.result;
+      if (isKnockout) {
+        update.game.legs = update.legs;
+        update.game.tiebreak = update.tiebreak ?? null;
+      }
+    }
     t.lotOrder = [];
     return;
   }
@@ -523,7 +804,26 @@ export async function applyAction(
       .at(-1)
       ?.games.find((g) => g.board === input.board && g.black);
     requireThat(game, "Maç bulunamadı.");
-    game.result = input.result as Result | null;
+    if (tournamentFormat(t) === "knockout" && t.knockout) {
+      requireThat(
+        t.knockout.matchFormat === "single-game",
+        "2 oyunlu eleme maçları için oyun sonuçlarını kaydedin.",
+      );
+      game.legs = [
+        { white: game.white, black: game.black!, result: input.result },
+      ];
+      game.tiebreak = null;
+      const summary = resolveKnockoutMatch(
+        game.white,
+        game.black!,
+        "single-game",
+        game.legs,
+        null,
+      );
+      game.result = summary.result;
+    } else {
+      game.result = input.result as Result | null;
+    }
     t.lotOrder = [];
     return;
   }
@@ -533,8 +833,15 @@ export async function applyAction(
       p.confirm === true && t.rounds.length,
       "Son turu silmek için onay gerekli.",
     );
-    t.rounds.pop();
+    const popped = t.rounds.pop();
     t.lotOrder = [];
+    if (
+      tournamentFormat(t) === "knockout" &&
+      t.knockout &&
+      popped?.games.some((g) => g.bracket === "reset")
+    ) {
+      t.roundsPlanned = Math.max(1, t.roundsPlanned - 1);
+    }
     t.entries.forEach((e) => {
       if (e.joinedRound)
         e.joinedRound = Math.min(e.joinedRound, t.rounds.length + 1);
@@ -544,6 +851,15 @@ export async function applyAction(
       t.entries.forEach((e) => {
         e.withdrawn = false;
       });
+      if (tournamentFormat(t) === "knockout" && t.knockout) {
+        t.knockout.bracketSize = 0;
+        t.roundsPlanned =
+          t.entries.length >= 2
+            ? plannedRoundsFor(t.entries.length, t.knockout.style)
+            : t.knockout.targetSize
+              ? plannedRoundsFor(t.knockout.targetSize, t.knockout.style)
+              : 1;
+      }
     }
     return;
   }
@@ -554,11 +870,21 @@ export async function applyAction(
     );
     const e = t.entries.find((e) => e.playerId === p.playerId);
     requireThat(e, "Oyuncu bulunamadı.");
+    if (tournamentFormat(t) === "knockout") {
+      requireThat(
+        activeKnockoutPlayers(t).has(e.playerId),
+        "Elendiği için bu oyuncunun çekilme durumu değiştirilemez.",
+      );
+    }
     e.withdrawn = z.boolean().parse(p.withdrawn);
     return;
   }
   if (action === "tournament.lots") {
     active(t);
+    requireThat(
+      tournamentFormat(t) !== "knockout",
+      "Kupa (eleme) turnuvalarında sıralama kurası kullanılmaz.",
+    );
     requireThat(
       completed(t) && t.rounds.length === t.roundsPlanned,
       "Kura yalnız son tur bittikten sonra çekilir.",
@@ -581,17 +907,24 @@ export async function applyAction(
       t.status === "live",
       "Turnuva zaten tamamlandı veya başlamadı.",
     );
-    requireThat(
-      completed(t) && t.rounds.length === t.roundsPlanned,
-      "Planlanan tüm turlar ve sonuçlar tamamlanmalı.",
-    );
-    requireThat(
-      !standings(t).some((r) => r.tied),
-      "Tam eşitlik var. Önce son sıralama kurasını çekin.",
-    );
+    if (tournamentFormat(t) === "knockout") {
+      requireThat(
+        completed(t) && isKnockoutComplete(t),
+        "Tüm eleme turları ve final maçı tamamlanmalı.",
+      );
+    } else {
+      requireThat(
+        completed(t) && t.rounds.length === t.roundsPlanned,
+        "Planlanan tüm turlar ve sonuçlar tamamlanmalı.",
+      );
+      requireThat(
+        !standings(t).some((r) => r.tied),
+        "Tam eşitlik var. Önce son sıralama kurasını çekin.",
+      );
+    }
     t.status = "finished";
     t.finalizedAt = nextEventTime(state);
-    rebuildRatings(state, undefined, ratingBaseline);
+    if (t.countsRating) rebuildRatings(state, undefined, ratingBaseline);
     return;
   }
   if (action === "tournament.reopen") {
@@ -614,7 +947,7 @@ export async function applyAction(
     t.status = "live";
     t.finalizedAt = null;
     t.ratingChanges = [];
-    rebuildRatings(state, undefined, ratingBaseline);
+    if (t.countsRating) rebuildRatings(state, undefined, ratingBaseline);
     return;
   }
   throw new Error("Bilinmeyen işlem.");

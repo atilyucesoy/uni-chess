@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Maximize, Minimize, RefreshCw } from "lucide-react";
-import type { Entry, Game, Tournament } from "../../shared/types";
+import {
+  tournamentFormat,
+  type Entry,
+  type Game,
+  type Tournament,
+} from "../../shared/types";
+import {
+  bracketSectionLabel,
+  knockoutScoreText,
+} from "../../shared/knockout";
 
 function score(result: Game["result"]) {
   return (
@@ -18,14 +27,22 @@ function score(result: Game["result"]) {
     )[result ?? ""] ?? "—"
   );
 }
-function Player({ entry, fontSize }: { entry: Entry; fontSize: number }) {
+function Player({
+  entry,
+  fontSize,
+  officialOnly = false,
+}: {
+  entry: Entry;
+  fontSize: number;
+  officialOnly?: boolean;
+}) {
   return (
     <div className="projection-player">
       <span className="projection-name" style={{ fontSize }}>
         {entry.name}
       </span>
       <span className="projection-ratings">
-        <span>İTÜ {entry.itu ?? "—"}</span>
+        {!officialOnly && <span>İTÜ {entry.itu ?? "—"}</span>}
         <span>
           {entry.officialType} {entry.official ?? "—"}
         </span>
@@ -166,7 +183,7 @@ export default function Projection({
               {expired
                 ? "Deneme oturumu sona erdi."
                 : round
-                  ? `${round.number}. tur eşlendirmeleri · ${games.length} masa · ${t?.timeControl}`
+                  ? `${round.label ? `${round.number}. tur · ${round.label}` : `${round.number}. tur eşlendirmeleri`} · ${games.length} masa · ${t?.timeControl}`
                   : "Henüz eşlendirme yok"}
               {sandbox && (
                 <span className="projection-sandbox">DENEME ORTAMI</span>
@@ -208,7 +225,9 @@ export default function Projection({
         >
           {disconnected
             ? "Bağlantı kesildi. Son görülen eşlendirmeler."
-            : "İTÜ Elo ve resmî rating"}
+            : t?.countsRating === false
+              ? "Resmî rating"
+              : "İTÜ Elo ve resmî rating"}
         </span>
         <select
           aria-label="Projeksiyon turu"
@@ -218,7 +237,7 @@ export default function Projection({
           <option value="latest">Son tur (otomatik)</option>
           {t?.rounds.map((r) => (
             <option value={r.number} key={r.number}>
-              {r.number}. tur
+              {r.number}. tur{r.label ? ` · ${r.label}` : ""}
             </option>
           ))}
         </select>
@@ -244,12 +263,20 @@ export default function Projection({
                 <span>Masa</span>
                 <span>
                   <i className="piece-dot white-piece" />
-                  Beyaz
+                  {t &&
+                  tournamentFormat(t) === "knockout" &&
+                  t.knockout?.matchFormat === "two-game"
+                    ? "1. Oyun Beyaz"
+                    : "Beyaz"}
                 </span>
                 <span>Sonuç</span>
                 <span>
                   <i className="piece-dot black-piece" />
-                  Siyah
+                  {t &&
+                  tournamentFormat(t) === "knockout" &&
+                  t.knockout?.matchFormat === "two-game"
+                    ? "1. Oyun Siyah"
+                    : "Siyah"}
                 </span>
               </div>
               {group.map((g) => (
@@ -258,20 +285,37 @@ export default function Projection({
                   key={g.board}
                   aria-label={`Masa ${g.board}`}
                 >
-                  <span className="projection-board">{g.board}</span>
+                  <span className="projection-board">
+                    {g.board}
+                    {t &&
+                      tournamentFormat(t) === "knockout" &&
+                      g.bracket &&
+                      (t.knockout?.style === "double" ||
+                        g.bracket === "third" ||
+                        g.bracket === "final" ||
+                        g.bracket === "reset") && (
+                        <small className="projection-bracket-tag">
+                          {bracketSectionLabel(g.bracket)}
+                        </small>
+                      )}
+                  </span>
                   <Player
                     entry={byId.get(g.white)!}
                     fontSize={fitName(g.white)}
+                    officialOnly={t?.countsRating === false}
                   />
                   <span
                     className={`projection-result ${g.result ? "has-result" : ""}`}
                   >
-                    {score(g.result)}
+                    {t && tournamentFormat(t) === "knockout"
+                      ? knockoutScoreText(g, t.knockout?.matchFormat)
+                      : score(g.result)}
                   </span>
                   {g.black ? (
                     <Player
                       entry={byId.get(g.black)!}
                       fontSize={fitName(g.black)}
+                      officialOnly={t?.countsRating === false}
                     />
                   ) : (
                     <div className="projection-bye">Tur atladı</div>
@@ -300,6 +344,9 @@ export default function Projection({
         </span>
         <span>
           {games.length ? `Masa ${games[0].board}–${games.at(-1)!.board}` : ""}
+          {round?.games.some((g) => g.board === 0 && g.result === "bye")
+            ? ` · ${round.games.filter((g) => g.board === 0 && g.result === "bye").length} oyuncu bay geçti`
+            : ""}
           {round?.games.some((g) => g.result === "absent")
             ? ` · ${round.games.filter((g) => g.result === "absent").length} oyuncu bu tur oynamıyor`
             : ""}
