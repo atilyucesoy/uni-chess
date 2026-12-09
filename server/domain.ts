@@ -22,6 +22,11 @@ import {
   plannedRoundsFor,
   resolveKnockoutMatch,
 } from "../shared/knockout.js";
+import {
+  MAX_ROUND_ROBIN_PLAYERS,
+  pairRoundRobin,
+  roundRobinRoundsFor,
+} from "../shared/round-robin.js";
 import { pair } from "./engine.js";
 function seedOrder(t: Tournament) {
   t.entries.sort(
@@ -62,14 +67,18 @@ const knockoutInputSchema = z.object({
     .refine(isPowerOfTwo, "Oyuncu sayısı 2’nin kuvveti olmalı (4, 8, 16, 32, 64, 128, 256).")
     .optional(),
 });
+const roundRobinInputSchema = z.object({
+  doubleRound: z.boolean().default(false),
+});
 const tournamentSchema = z
   .object({
     name: text,
     date: z.iso.date(),
     semester: text.optional(),
-    format: z.enum(["swiss", "knockout"]).default("swiss"),
-    roundsPlanned: z.number().int().min(1).max(20).optional(),
+    format: z.enum(["swiss", "knockout", "round-robin"]).default("swiss"),
+    roundsPlanned: z.number().int().min(1).max(64).optional(),
     knockout: knockoutInputSchema.optional(),
+    roundRobin: roundRobinInputSchema.optional(),
     timeControl: text,
     variant: z.literal("standard").default("standard"),
     countsPoints: z.boolean(),
@@ -88,7 +97,7 @@ const tournamentSchema = z
           message: "İsviçre sistemi için tur sayısı 1 ile 15 arasında olmalı.",
         });
       }
-    } else if (!val.knockout) {
+    } else if (val.format === "knockout" && !val.knockout) {
       ctx.addIssue({
         code: "custom",
         path: ["knockout"],
@@ -269,6 +278,7 @@ export async function applyAction(
       "Önce bu dönemi Kulüp ayarları'ndan oluşturun.",
     );
     const isKnockout = input.format === "knockout";
+    const isRoundRobin = input.format === "round-robin";
     const targetSize = isKnockout ? input.knockout!.targetSize : undefined;
     state.tournaments.push({
       name: input.name,
@@ -279,7 +289,9 @@ export async function applyAction(
         ? targetSize
           ? plannedRoundsFor(targetSize, input.knockout!.style)
           : 1
-        : input.roundsPlanned!,
+        : isRoundRobin
+          ? 1
+          : input.roundsPlanned!,
       knockout: isKnockout
         ? {
             style: input.knockout!.style,
@@ -291,6 +303,9 @@ export async function applyAction(
             ...(targetSize ? { targetSize } : {}),
             bracketSize: 0,
           }
+        : undefined,
+      roundRobin: isRoundRobin
+        ? { doubleRound: input.roundRobin?.doubleRound ?? false }
         : undefined,
       timeControl: input.timeControl,
       variant: input.variant,
@@ -316,8 +331,14 @@ export async function applyAction(
       t.status === "draft" && t.rounds.length === 0,
       "İlk tur eşlendirildikten sonra geç katılımı kullanın.",
     );
-    const isKnockout = tournamentFormat(t) === "knockout";
-    const maxEntries = isKnockout ? (t.knockout?.targetSize ?? 256) : 200;
+    const format = tournamentFormat(t);
+    const isKnockout = format === "knockout";
+    const isRoundRobin = format === "round-robin";
+    const maxEntries = isKnockout
+      ? (t.knockout?.targetSize ?? 256)
+      : isRoundRobin
+        ? MAX_ROUND_ROBIN_PLAYERS
+        : 200;
     const input = z
       .object({
         newPlayer: playerSchema,
@@ -328,7 +349,9 @@ export async function applyAction(
       input.playerIds.length + 1 <= maxEntries,
       isKnockout && t.knockout?.targetSize
         ? `Bu kupa en fazla ${t.knockout.targetSize} oyuncu içerebilir. Daha fazla oyuncu için Turnuva ayarları'ndan kapasiteyi büyütün.`
-        : "Turnuva en fazla 200 oyuncu içerebilir.",
+        : isRoundRobin
+          ? `Döner turnuva en fazla ${MAX_ROUND_ROBIN_PLAYERS} oyuncu içerebilir.`
+          : "Turnuva en fazla 200 oyuncu içerebilir.",
     );
     requireThat(
       new Set(input.playerIds).size === input.playerIds.length,
@@ -381,13 +404,18 @@ export async function applyAction(
           : t.knockout.targetSize
             ? plannedRoundsFor(t.knockout.targetSize, t.knockout.style)
             : 1;
+    } else if (tournamentFormat(t) === "round-robin") {
+      t.roundsPlanned = roundRobinRoundsFor(
+        t.entries.length,
+        t.roundRobin?.doubleRound ?? false,
+      );
     }
     return;
   }
   if (action === "tournament.lateEntry") {
     requireThat(
-      tournamentFormat(t) !== "knockout",
-      "Kupa (eleme) turnuvalarında ilk tur başladıktan sonra geç katılım eklenemez.",
+      tournamentFormat(t) === "swiss",
+      "Geç katılım yalnız İsviçre sistemi turnuvalarda kullanılabilir.",
     );
     requireThat(
       t.status === "live",
@@ -470,6 +498,73 @@ export async function applyAction(
     t.lotOrder = [];
     return;
   }
+  if (action === "tournament.rename") {
+    const input = z.object({ name: text }).parse(p);
+    t.name = input.name;
+    return;
+  }
+  if (action === "tournament.reset") {
+    requireThat(p.confirm === true, "Turnuvayı sıfırlamak için onay gerekli.");
+    requireThat(
+      t.status !== "draft" || t.rounds.length > 0,
+      "Turnuva zaten başlangıç durumunda.",
+    );
+    const affectsRatings = t.status === "finished" && t.countsRating;
+    if (affectsRatings) {
+      requireThat(
+        !state.tournaments.some(
+          (x) => x.id !== t.id && x.status === "live" && x.countsRating,
+        ),
+        "Önce devam eden Elo turnuvasını bitirin.",
+      );
+    }
+    t.rounds = [];
+    t.status = "draft";
+    t.finalizedAt = null;
+    t.ratingChanges = [];
+    t.lotOrder = [];
+    t.entries.forEach((e) => {
+      e.withdrawn = false;
+      e.joinedRound = 1;
+      e.number = 0;
+    });
+    if (tournamentFormat(t) === "knockout" && t.knockout) {
+      t.knockout.bracketSize = 0;
+      t.roundsPlanned =
+        t.entries.length >= 2
+          ? plannedRoundsFor(t.entries.length, t.knockout.style)
+          : t.knockout.targetSize
+            ? plannedRoundsFor(t.knockout.targetSize, t.knockout.style)
+            : 1;
+    } else if (tournamentFormat(t) === "round-robin") {
+      t.roundsPlanned = roundRobinRoundsFor(
+        t.entries.length,
+        t.roundRobin?.doubleRound ?? false,
+      );
+    }
+    if (affectsRatings) {
+      rebuildRatings(state, undefined, ratingBaseline);
+    }
+    return;
+  }
+  if (action === "tournament.delete") {
+    requireThat(p.confirm === true, "Turnuvayı silmek için onay gerekli.");
+    const affectsRatings = t.status === "finished" && t.countsRating;
+    if (affectsRatings) {
+      requireThat(
+        !state.tournaments.some(
+          (x) => x.id !== t.id && x.status === "live" && x.countsRating,
+        ),
+        "Önce devam eden Elo turnuvasını bitirin.",
+      );
+    }
+    const idx = state.tournaments.indexOf(t);
+    state.tournaments.splice(idx, 1);
+    if (affectsRatings) {
+      rebuildRatings(state, undefined, ratingBaseline);
+    }
+    return;
+  }
   if (action === "tournament.update") {
     requireThat(
       t.status === "draft",
@@ -479,6 +574,52 @@ export async function applyAction(
     const semester = input.semester ?? t.semester;
     requireThat(state.semesters.includes(semester), "Dönem bulunamadı.");
     const isKnockout = input.format === "knockout";
+    const isRoundRobin = input.format === "round-robin";
+    if (isKnockout) {
+      const targetSize = input.knockout!.targetSize;
+      if (targetSize !== undefined) {
+        requireThat(
+          t.entries.length <= targetSize,
+          `Kayıtlı ${t.entries.length} oyuncu seçilen ${targetSize} kişilik kapasiteden fazla.`,
+        );
+      }
+      t.knockout = {
+        style: input.knockout!.style,
+        matchFormat: input.knockout!.matchFormat,
+        thirdPlaceMatch:
+          input.knockout!.style === "single"
+            ? input.knockout!.thirdPlaceMatch
+            : false,
+        ...(targetSize ? { targetSize } : {}),
+        bracketSize: 0,
+      };
+      t.roundRobin = undefined;
+      t.roundsPlanned =
+        t.entries.length >= 2
+          ? plannedRoundsFor(t.entries.length, t.knockout.style)
+          : targetSize
+            ? plannedRoundsFor(targetSize, t.knockout.style)
+            : 1;
+    } else if (isRoundRobin) {
+      requireThat(
+        t.entries.length <= MAX_ROUND_ROBIN_PLAYERS,
+        `Döner turnuva en fazla ${MAX_ROUND_ROBIN_PLAYERS} oyuncu içerebilir.`,
+      );
+      t.knockout = undefined;
+      t.roundRobin = { doubleRound: input.roundRobin?.doubleRound ?? false };
+      t.roundsPlanned = roundRobinRoundsFor(
+        t.entries.length,
+        t.roundRobin.doubleRound,
+      );
+    } else {
+      requireThat(
+        t.entries.length <= 200,
+        "İsviçre sistemi turnuvası en fazla 200 oyuncu içerebilir.",
+      );
+      t.knockout = undefined;
+      t.roundRobin = undefined;
+      t.roundsPlanned = input.roundsPlanned!;
+    }
     t.name = input.name;
     t.date = input.date;
     t.semester = semester;
@@ -498,38 +639,6 @@ export async function applyAction(
         );
       }
     }
-    if (isKnockout) {
-      const targetSize = input.knockout!.targetSize;
-      if (targetSize !== undefined) {
-        requireThat(
-          t.entries.length <= targetSize,
-          `Kayıtlı ${t.entries.length} oyuncu seçilen ${targetSize} kişilik kapasiteden fazla.`,
-        );
-      }
-      t.knockout = {
-        style: input.knockout!.style,
-        matchFormat: input.knockout!.matchFormat,
-        thirdPlaceMatch:
-          input.knockout!.style === "single"
-            ? input.knockout!.thirdPlaceMatch
-            : false,
-        ...(targetSize ? { targetSize } : {}),
-        bracketSize: 0,
-      };
-      t.roundsPlanned =
-        t.entries.length >= 2
-          ? plannedRoundsFor(t.entries.length, t.knockout.style)
-          : targetSize
-            ? plannedRoundsFor(targetSize, t.knockout.style)
-            : 1;
-    } else {
-      requireThat(
-        t.entries.length <= 200,
-        "İsviçre sistemi turnuvası en fazla 200 oyuncu içerebilir.",
-      );
-      t.knockout = undefined;
-      t.roundsPlanned = input.roundsPlanned!;
-    }
     return;
   }
   if (action === "tournament.entries") {
@@ -537,14 +646,22 @@ export async function applyAction(
       t.status === "draft",
       "Oyuncular yalnız turnuva başlamadan eklenebilir.",
     );
-    const isKnockout = tournamentFormat(t) === "knockout";
-    const maxEntries = isKnockout ? (t.knockout?.targetSize ?? 256) : 200;
+    const format = tournamentFormat(t);
+    const isKnockout = format === "knockout";
+    const isRoundRobin = format === "round-robin";
+    const maxEntries = isKnockout
+      ? (t.knockout?.targetSize ?? 256)
+      : isRoundRobin
+        ? MAX_ROUND_ROBIN_PLAYERS
+        : 200;
     const ids = z.array(z.string()).max(256).parse(p.playerIds);
     requireThat(
       ids.length <= maxEntries,
       isKnockout && t.knockout?.targetSize
         ? `Bu kupa en fazla ${t.knockout.targetSize} oyuncu içerebilir. Daha fazla oyuncu için Turnuva ayarları'ndan kapasiteyi büyütün.`
-        : "Turnuva en fazla 200 oyuncu içerebilir.",
+        : isRoundRobin
+          ? `Döner turnuva en fazla ${MAX_ROUND_ROBIN_PLAYERS} oyuncu içerebilir.`
+          : "Turnuva en fazla 200 oyuncu içerebilir.",
     );
     requireThat(
       new Set(ids).size === ids.length,
@@ -577,12 +694,19 @@ export async function applyAction(
           : t.knockout.targetSize
             ? plannedRoundsFor(t.knockout.targetSize, t.knockout.style)
             : 1;
+    } else if (isRoundRobin) {
+      t.roundsPlanned = roundRobinRoundsFor(
+        t.entries.length,
+        t.roundRobin?.doubleRound ?? false,
+      );
     }
     return;
   }
   if (action === "round.generate") {
     active(t);
-    const isKnockout = tournamentFormat(t) === "knockout";
+    const format = tournamentFormat(t);
+    const isKnockout = format === "knockout";
+    const isRoundRobin = format === "round-robin";
     const triggeringReset =
       isKnockout && t.status === "live" && completed(t) && needsGrandFinalReset(t);
     requireThat(
@@ -603,6 +727,12 @@ export async function applyAction(
     }
     if (t.status === "draft") {
       requireThat(t.entries.length >= 2, "En az iki oyuncu gerekli.");
+      if (isRoundRobin) {
+        requireThat(
+          t.entries.length <= MAX_ROUND_ROBIN_PLAYERS,
+          `Döner turnuva en fazla ${MAX_ROUND_ROBIN_PLAYERS} oyuncu içerebilir.`,
+        );
+      }
       requireThat(
         !t.countsRating ||
           !state.tournaments.some(
@@ -631,12 +761,17 @@ export async function applyAction(
       if (isKnockout && t.knockout) {
         t.knockout.bracketSize = bracketSizeFor(t.entries.length);
         t.roundsPlanned = plannedRoundsFor(t.entries.length, t.knockout.style);
+      } else if (isRoundRobin) {
+        t.roundsPlanned = roundRobinRoundsFor(
+          t.entries.length,
+          t.roundRobin?.doubleRound ?? false,
+        );
       }
       t.status = "live";
     } else if (triggeringReset) {
       t.roundsPlanned = t.rounds.length + 1;
     }
-    if (!isKnockout) {
+    if (format === "swiss") {
       requireThat(
         t.entries.filter(
           (x) => !x.withdrawn && (x.joinedRound ?? 1) <= t.rounds.length + 1,
@@ -644,6 +779,9 @@ export async function applyAction(
         "En az iki aktif oyuncu gerekli.",
       );
       const pairing = await pair(t);
+      t.rounds.push({ number: t.rounds.length + 1, ...pairing });
+    } else if (isRoundRobin) {
+      const pairing = pairRoundRobin(t);
       t.rounds.push({ number: t.rounds.length + 1, ...pairing });
     } else {
       const pairing = pairKnockout(t);
@@ -859,6 +997,11 @@ export async function applyAction(
             : t.knockout.targetSize
               ? plannedRoundsFor(t.knockout.targetSize, t.knockout.style)
               : 1;
+      } else if (tournamentFormat(t) === "round-robin") {
+        t.roundsPlanned = roundRobinRoundsFor(
+          t.entries.length,
+          t.roundRobin?.doubleRound ?? false,
+        );
       }
     }
     return;

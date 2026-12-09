@@ -21,10 +21,13 @@ export const F1 = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 export type Result =
   "1-0" | "0-1" | "1/2" | "+-" | "-+" | "--" | "bye" | "absent";
 export type LegResult = Exclude<Result, "bye" | "absent">;
-export type TournamentFormat = "swiss" | "knockout";
+export type TournamentFormat = "swiss" | "knockout" | "round-robin";
 export type KnockoutStyle = "single" | "double";
 export type MatchFormat = "single-game" | "two-game";
 export type BracketSection = "winners" | "losers" | "final" | "reset" | "third";
+export interface RoundRobinConfig {
+  doubleRound: boolean;
+}
 export interface KnockoutConfig {
   style: KnockoutStyle;
   matchFormat: MatchFormat;
@@ -106,6 +109,7 @@ export interface Tournament {
   // Missing on legacy tournaments = "swiss".
   format?: TournamentFormat;
   knockout?: KnockoutConfig;
+  roundRobin?: RoundRobinConfig;
   countsPoints: boolean;
   countsRating: boolean;
   status: "draft" | "live" | "finished";

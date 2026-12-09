@@ -534,7 +534,7 @@ app.get("/api/tournaments/:id/trf", async (req, res) => {
     res.status(404).json({ error: "Turnuva bulunamadı." });
     return;
   }
-  if (tournamentFormat(t) === "knockout") {
+  if (tournamentFormat(t) !== "swiss") {
     res.status(400).json({
       error: "TRF dışa aktarma yalnız İsviçre sistemi turnuvaları için kullanılabilir.",
     });

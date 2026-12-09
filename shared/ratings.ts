@@ -1,6 +1,7 @@
 import {
   played,
   scoreOf,
+  type PublicState,
   type State,
   type Tournament,
   type Policy,
@@ -130,4 +131,190 @@ export function rebuildRatings(
     p.itu = r.rating;
     p.games = r.games;
   }
+}
+
+
+export interface PlayerGameHistoryRow {
+  round: number;
+  roundLabel?: string;
+  legIndex?: number;
+  opponentId: string | null;
+  opponentName: string;
+  opponentRating: number | null;
+  color: "w" | "b" | null;
+  result: Result | null;
+  score: number;
+  scoreText: string;
+  eloDelta: number | null;
+  initialPerformance: boolean;
+  armageddon?: "win" | "loss";
+}
+
+// Computes a player's per-game opponent, score, and exact Elo contribution for
+// every finished tournament, matching rebuildRatings() (including provisional K
+// transitions and recorded ratingChanges.before values).
+export function playerTournamentGameHistory(
+  state: PublicState,
+  playerId: string,
+): Map<string, PlayerGameHistoryRow[]> {
+  const finished = state.tournaments
+    .filter(
+      (t) =>
+        t.status === "finished" &&
+        t.entries.some((e) => e.playerId === playerId),
+    )
+    .sort((a, b) => (a.finalizedAt ?? "").localeCompare(b.finalizedAt ?? ""));
+
+  const result = new Map<string, PlayerGameHistoryRow[]>();
+  let cumulativeRatedGames = 0;
+
+  for (const t of finished) {
+    const myEntry = t.entries.find((e) => e.playerId === playerId)!;
+    const myChange = t.ratingChanges.find((c) => c.playerId === playerId);
+    const policy = t.policy;
+    const isInitialPerf =
+      t.countsRating &&
+      myChange !== undefined &&
+      myChange.before === null &&
+      myEntry.official === null &&
+      policy.initialMethod === "performance";
+
+    const startRatingOf = (pid: string): number => {
+      const entry = t.entries.find((e) => e.playerId === pid);
+      const change = t.ratingChanges.find((c) => c.playerId === pid);
+      return (
+        change?.before ??
+        entry?.itu ??
+        entry?.official ??
+        policy.reference
+      );
+    };
+
+    const myStart = startRatingOf(playerId);
+    let ratedGameIdx = 0;
+    const rows: PlayerGameHistoryRow[] = [];
+
+    for (const r of t.rounds) {
+      const g = r.games.find(
+        (x) => x.white === playerId || x.black === playerId,
+      );
+      if (!g) {
+        if (r.number < (myEntry.joinedRound ?? 1)) {
+          rows.push({
+            round: r.number,
+            roundLabel: r.label,
+            opponentId: null,
+            opponentName: "Geç katılım",
+            opponentRating: null,
+            color: null,
+            result: "absent",
+            score: 0,
+            scoreText: "0",
+            eloDelta: null,
+            initialPerformance: false,
+          });
+        }
+        continue;
+      }
+
+      if (!g.black) {
+        const isBye = g.result === "bye";
+        rows.push({
+          round: r.number,
+          roundLabel: r.label,
+          opponentId: null,
+          opponentName: isBye
+            ? "Bay (Tur atladı)"
+            : t.format === "round-robin"
+              ? "Serbest tur"
+              : "Oynamadı",
+          opponentRating: null,
+          color: null,
+          result: g.result,
+          score: isBye ? 1 : 0,
+          scoreText: isBye ? "1" : "0",
+          eloDelta: null,
+          initialPerformance: false,
+        });
+        continue;
+      }
+
+      const legs = g.legs && g.legs.length > 0 ? g.legs : [g];
+      const hasMultipleLegs = legs.length > 1;
+
+      legs.forEach((leg, legIdx) => {
+        const isWhite = leg.white === playerId;
+        const oppId = isWhite ? leg.black! : leg.white;
+        const oppEntry = t.entries.find((e) => e.playerId === oppId);
+        const s = scoreOf(leg.result, isWhite);
+        const oppStart = startRatingOf(oppId);
+        const oppDisplayRating = t.countsRating
+          ? (t.ratingChanges.find((c) => c.playerId === oppId)?.before ??
+            oppEntry?.official ??
+            null)
+          : (oppEntry?.official ?? null);
+
+        let eloDelta: number | null = null;
+        if (t.countsRating && played(leg.result) && !isInitialPerf) {
+          const k =
+            cumulativeRatedGames + ratedGameIdx < policy.provisionalGames
+              ? policy.provisionalK
+              : policy.establishedK;
+          const raw = k * (s - expected(myStart, oppStart));
+          eloDelta = Math.round(raw * 10) / 10;
+          ratedGameIdx++;
+        } else if (t.countsRating && played(leg.result) && isInitialPerf) {
+          ratedGameIdx++;
+        }
+
+        const scoreText =
+          leg.result === "1/2"
+            ? "½"
+            : leg.result === "+-"
+              ? isWhite
+                ? "+"
+                : "−"
+              : leg.result === "-+"
+                ? isWhite
+                  ? "−"
+                  : "+"
+                : leg.result === "--"
+                  ? "−"
+                  : s === 1
+                    ? "1"
+                    : "0";
+
+        const isLastLeg = legIdx === legs.length - 1;
+        const armageddon =
+          isLastLeg && g.tiebreak
+            ? g.tiebreak.winner === playerId
+              ? ("win" as const)
+              : ("loss" as const)
+            : undefined;
+
+        rows.push({
+          round: r.number,
+          roundLabel: r.label,
+          legIndex: hasMultipleLegs ? legIdx + 1 : undefined,
+          opponentId: oppId,
+          opponentName: oppEntry?.name ?? "—",
+          opponentRating: oppDisplayRating,
+          color: isWhite ? "w" : "b",
+          result: leg.result,
+          score: s,
+          scoreText,
+          eloDelta,
+          initialPerformance: isInitialPerf && played(leg.result),
+          armageddon,
+        });
+      });
+    }
+
+    if (t.countsRating) {
+      cumulativeRatedGames += myChange?.games ?? ratedGameIdx;
+    }
+    result.set(t.id, rows);
+  }
+
+  return result;
 }

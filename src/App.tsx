@@ -45,6 +45,7 @@ import {
   Archive,
   ArchiveRestore,
   Trash2,
+  Pencil,
 } from "lucide-react";
 import {
   DEFAULT_POLICY,
@@ -62,6 +63,7 @@ import {
   suggestedSemester,
 } from "../shared/types";
 import { standings, championship } from "../shared/standings";
+import { playerTournamentGameHistory } from "../shared/ratings";
 import {
   KNOCKOUT_SIZES,
   activeKnockoutPlayers,
@@ -74,11 +76,16 @@ import {
   plannedRoundsFor,
   resolveKnockoutMatch,
 } from "../shared/knockout";
+import {
+  MAX_ROUND_ROBIN_PLAYERS,
+  roundRobinRoundsFor,
+} from "../shared/round-robin";
 import SemesterSettings from "./components/SemesterSettings";
 import Projection from "./components/Projection";
 import RatingPolicyForm from "./components/RatingPolicyForm";
 import LateEntryForm from "./components/LateEntryForm";
 import BracketView from "./components/BracketView";
+import CrosstableView from "./components/CrosstableView";
 import KnockoutResultEditor, {
   type KnockoutMatchDraft,
 } from "./components/KnockoutResultEditor";
@@ -118,13 +125,27 @@ const labels = {
   finished: "Tamamlandı",
 };
 function formatBadge(t: Tournament) {
-  if (tournamentFormat(t) !== "knockout") return "İsviçre sistemi";
+  const fmtKind = tournamentFormat(t);
+  if (fmtKind === "round-robin") {
+    return t.roundRobin?.doubleRound
+      ? "Döner · Çift Devre"
+      : "Döner · Tek Devre";
+  }
+  if (fmtKind !== "knockout") return "İsviçre sistemi";
   return t.knockout?.style === "double"
     ? "Kupa · Çift Elemeli"
     : "Kupa · Tek Elemeli";
 }
 function matchFormatLabel(mf?: MatchFormat) {
   return mf === "single-game" ? "1 Oyun + Armageddon" : "2 Oyun + Armageddon";
+}
+function roundRobinPreviewText(playerCount: number, doubleRound: boolean) {
+  if (playerCount < 2) return "En az 2 oyuncu seçin.";
+  if (playerCount > MAX_ROUND_ROBIN_PLAYERS)
+    return `En fazla ${MAX_ROUND_ROBIN_PLAYERS} oyuncu seçilebilir`;
+  const rounds = roundRobinRoundsFor(playerCount, doubleRound);
+  const byeNote = playerCount % 2 === 1 ? " · her tur 1 serbest" : "";
+  return `${rounds} tur · ${doubleRound ? "Çift devre" : "Tek devre"}${byeNote}`;
 }
 function knockoutPreviewText(
   playerCount: number,
@@ -622,6 +643,119 @@ export default function App() {
       ),
     });
   }
+  function renameTournament(t: Tournament) {
+    setModal({
+      title: "Turnuva adını değiştir",
+      content: (
+        <RenameTournamentForm
+          currentName={t.name}
+          onSave={async (name) => {
+            if (
+              await action(
+                "tournament.rename",
+                { tournamentId: t.id, name },
+                "Turnuva adı güncellendi",
+              )
+            )
+              setModal(null);
+          }}
+        />
+      ),
+    });
+  }
+  function resetTournament(t: Tournament) {
+    setModal({
+      title: "Turnuvayı resetle",
+      content: (
+        <div>
+          <p>
+            <strong>{t.name}</strong> turnuvası başlangıç durumuna sıfırlansın
+            mı?
+          </p>
+          <p className="muted">
+            Tüm oynanmış turlar, eşlendirmeler, sonuçlar
+            {t.status === "finished" && t.countsRating
+              ? " ve bu turnuvadan hesaplanan İTÜ Elo değişimleri"
+              : ""}
+            {t.status === "finished" && t.countsPoints
+              ? " ile dönem puanları"
+              : ""}{" "}
+            temizlenecek. Kayıtlı oyuncu kadrosu ve turnuva ayarları korunur;
+            diğer turnuvalar etkilenmez.
+          </p>
+          <div className="button-group">
+            <button
+              className="button danger"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  await action(
+                    "tournament.reset",
+                    { tournamentId: t.id, confirm: true },
+                    `"${t.name}" başlangıç durumuna sıfırlandı`,
+                  )
+                )
+                  setModal(null);
+              }}
+            >
+              <RotateCcw size={16} />
+              Turnuvayı resetle
+            </button>
+            <button className="button secondary" onClick={() => setModal(null)}>
+              Vazgeç
+            </button>
+          </div>
+        </div>
+      ),
+    });
+  }
+  function deleteTournament(t: Tournament) {
+    setModal({
+      title: "Turnuvayı sil",
+      content: (
+        <div>
+          <p>
+            <strong>{t.name}</strong> turnuvası kalıcı olarak silinsin mi?
+          </p>
+          <p className="muted">
+            Bu işlem geri alınamaz. Bu turnuvadaki tüm eşlendirmeler, maç
+            sonuçları
+            {t.status === "finished" && t.countsRating
+              ? " ve bu turnuvadan hesaplanan İTÜ Elo değişimleri"
+              : ""}
+            {t.status === "finished" && t.countsPoints
+              ? " ile dönem puanları"
+              : ""}{" "}
+            kaldırılacak. Diğer turnuvaların maçları ve sonuçları etkilenmez.
+          </p>
+          <div className="button-group">
+            <button
+              className="button danger"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  await action(
+                    "tournament.delete",
+                    { tournamentId: t.id, confirm: true },
+                    `"${t.name}" silindi`,
+                  )
+                ) {
+                  setModal(null);
+                  go("tournaments");
+                }
+              }}
+            >
+              <Trash2 size={16} />
+              Turnuvayı kalıcı olarak sil
+            </button>
+            <button className="button secondary" onClick={() => setModal(null)}>
+              Vazgeç
+            </button>
+          </div>
+        </div>
+      ),
+    });
+  }
   function profile(player: Player) {
     setModal({
       title: player.name,
@@ -631,6 +765,10 @@ export default function App() {
           state={state}
           owner={user?.role === "owner"}
           onEdit={() => playerForm(player)}
+          onOpenPlayer={(pid) => {
+            const target = state.players.find((x) => x.id === pid);
+            if (target) profile(target);
+          }}
           canEdit={!!user}
           onOverride={async (value, reason) => {
             if (
@@ -1214,10 +1352,13 @@ export default function App() {
                             </span>
                             <span>
                               <Flag size={15} />
-                              {tournamentFormat(t) === "knockout" &&
-                              t.status === "draft" &&
-                              !t.knockout?.targetSize &&
-                              t.entries.length < 2
+                              {(tournamentFormat(t) === "knockout" &&
+                                t.status === "draft" &&
+                                !t.knockout?.targetSize &&
+                                t.entries.length < 2) ||
+                              (tournamentFormat(t) === "round-robin" &&
+                                t.status === "draft" &&
+                                t.entries.length < 2)
                                 ? "Otomatik tur"
                                 : `${t.roundsPlanned} tur`}
                             </span>
@@ -1587,6 +1728,9 @@ export default function App() {
                       openPlayer={openPlayer}
                       notify={notify}
                       onLateEntry={() => lateEntry(t)}
+                      onRename={() => renameTournament(t)}
+                      onReset={() => resetTournament(t)}
+                      onDelete={() => deleteTournament(t)}
                       onNewPlayer={(ids, onCommitted) =>
                         createTournamentPlayer(t, ids, onCommitted)
                       }
@@ -1745,7 +1889,7 @@ function TournamentRow({ t, onClick }: { t: Tournament; onClick: () => void }) {
         <strong>{t.name}</strong>
         <span>
           {t.entries.length} oyuncu <i>·</i>{" "}
-          {tournamentFormat(t) === "knockout"
+          {tournamentFormat(t) !== "swiss"
             ? formatBadge(t)
             : `${t.roundsPlanned} tur`}{" "}
           <i>·</i> {t.timeControl}
@@ -1823,6 +1967,41 @@ function PlayerForm({
     </form>
   );
 }
+function RenameTournamentForm({
+  currentName,
+  onSave,
+}: {
+  currentName: string;
+  onSave: (name: string) => Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (saving) return;
+        setSaving(true);
+        const d = new FormData(e.currentTarget);
+        await onSave(String(d.get("name") ?? ""));
+        setSaving(false);
+      }}
+    >
+      <Field label="Yeni turnuva adı">
+        <input
+          autoFocus
+          name="name"
+          required
+          maxLength={120}
+          defaultValue={currentName}
+        />
+      </Field>
+      <button className="button full" type="submit" disabled={saving}>
+        <Check size={17} />
+        {saving ? "Kaydediliyor…" : "Adı kaydet"}
+      </button>
+    </form>
+  );
+}
 function TournamentForm({
   tournament: t,
   semesters,
@@ -1849,6 +2028,9 @@ function TournamentForm({
   const [thirdPlace, setThirdPlace] = useState(
     t?.knockout?.thirdPlaceMatch ?? true,
   );
+  const [doubleRound, setDoubleRound] = useState(
+    t?.roundRobin?.doubleRound ?? false,
+  );
   const [points, setPoints] = useState(t?.countsPoints ?? true);
   const [rated, setRated] = useState(t?.countsRating ?? true);
   const [togglesTouched, setTogglesTouched] = useState(!!t);
@@ -1857,7 +2039,7 @@ function TournamentForm({
   function switchFormat(next: TournamentFormat) {
     setFormat(next);
     if (!togglesTouched) {
-      const def = next === "swiss";
+      const def = next !== "knockout";
       setPoints(def);
       setRated(def);
     }
@@ -1877,14 +2059,20 @@ function TournamentForm({
           format,
           ...(format === "swiss"
             ? { roundsPlanned: Number(d.get("rounds")) }
-            : {
-                knockout: {
-                  style,
-                  matchFormat,
-                  thirdPlaceMatch: style === "single" ? thirdPlace : false,
-                  targetSize,
-                },
-              }),
+            : format === "knockout"
+              ? {
+                  knockout: {
+                    style,
+                    matchFormat,
+                    thirdPlaceMatch: style === "single" ? thirdPlace : false,
+                    targetSize,
+                  },
+                }
+              : {
+                  roundRobin: {
+                    doubleRound,
+                  },
+                }),
           timeControl: d.get("time"),
           countsPoints: points,
           countsRating: rated,
@@ -1901,7 +2089,9 @@ function TournamentForm({
           placeholder={
             format === "knockout"
               ? "Örn. İTÜ Kupası 2026"
-              : "Örn. Cuma Yıldırım Turnuvası"
+              : format === "round-robin"
+                ? "Örn. İTÜ Döner Turnuva"
+                : "Örn. Cuma Yıldırım Turnuvası"
           }
           defaultValue={t?.name}
         />
@@ -1909,7 +2099,7 @@ function TournamentForm({
       <div className="field">
         <span>Turnuva formatı</span>
         <div
-          className="format-segmented"
+          className="format-segmented format-segmented-3"
           role="radiogroup"
           aria-label="Turnuva formatı"
         >
@@ -1932,6 +2122,16 @@ function TournamentForm({
           >
             <strong>Kupa (Eleme)</strong>
             <small>FIDE Dünya Kupası ağacı</small>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={format === "round-robin"}
+            className={format === "round-robin" ? "selected" : ""}
+            onClick={() => switchFormat("round-robin")}
+          >
+            <strong>Döner (Round-Robin)</strong>
+            <small>Herkes birbiriyle oynar</small>
           </button>
         </div>
       </div>
@@ -1994,6 +2194,27 @@ function TournamentForm({
           )}
         </div>
       )}
+      {format === "round-robin" && (
+        <div className="knockout-form-panel">
+          <Field label="Devre türü">
+            <select
+              name="roundRobinMode"
+              value={doubleRound ? "double" : "single"}
+              onChange={(e) => setDoubleRound(e.target.value === "double")}
+            >
+              <option value="single">Tek Maç (Tek Devre)</option>
+              <option value="double">Çift Maç (Çift Devre · Rövanşlı)</option>
+            </select>
+          </Field>
+          <p className="footnote knockout-panel-note">
+            FIDE Berger tablosu ile tüm oyuncular birbiriyle{" "}
+            {doubleRound
+              ? "biri Beyaz biri Siyah olmak üzere 2 kez"
+              : "1 kez"}{" "}
+            karşılaşır. En fazla {MAX_ROUND_ROBIN_PLAYERS} oyuncu eklenebilir.
+          </p>
+        </div>
+      )}
       <div className="form-row">
         <Field label="Tarih">
           <input
@@ -2027,12 +2248,19 @@ function TournamentForm({
               defaultValue={t?.roundsPlanned ?? 7}
             />
           </Field>
-        ) : (
+        ) : format === "knockout" ? (
           <div className="field">
             <span>Tur sayısı</span>
             <div className="auto-rounds-box">
               {plannedRoundsFor(targetSize, style)} tur
               {style === "double" ? " (+ rövanş)" : ""} · {targetSize}’lik ağaç
+            </div>
+          </div>
+        ) : (
+          <div className="field">
+            <span>Tur sayısı</span>
+            <div className="auto-rounds-box">
+              Otomatik (örn. 8 oyuncu → {doubleRound ? "14 tur" : "7 tur"})
             </div>
           </div>
         )}
@@ -2079,7 +2307,9 @@ function TournamentForm({
       <p className="footnote">
         {format === "knockout"
           ? "FIDE Dünya Kupası sabit eleme ağacı (N+1−x). Katılımcı sayısı 2’nin kuvveti değilse liste başları ilk turu bay geçer."
-          : "FIDE Dutch · Score → Buchholz Cut-1 → Buchholz → Sonneborn-Berger → kura. Eşlendirme için resmî FIDE turnuva kaydı gerekmez."}
+          : format === "round-robin"
+            ? "FIDE Berger döner turnuva · Puan → Aralarındaki maç → Sonneborn-Berger → Galibiyet sayısı → kura."
+            : "FIDE Dutch · Score → Buchholz Cut-1 → Buchholz → Sonneborn-Berger → kura. Eşlendirme için resmî FIDE turnuva kaydı gerekmez."}
       </p>
       <button className="button full" type="submit" disabled={saving}>
         <Plus size={17} />
@@ -2159,6 +2389,9 @@ function TournamentDesk({
   openPlayer,
   notify,
   onLateEntry,
+  onRename,
+  onReset,
+  onDelete,
   onNewPlayer,
   onEdit,
 }: {
@@ -2173,18 +2406,47 @@ function TournamentDesk({
   openPlayer: (id: string) => void;
   notify: (s: string, e?: boolean) => void;
   onLateEntry: () => void;
+  onRename: () => void;
+  onReset: () => void;
+  onDelete: () => void;
   onNewPlayer: (ids: string[], onCommitted: () => void) => void;
   onEdit: () => void;
 }) {
-  const isKnockout = tournamentFormat(t) === "knockout";
+  const format = tournamentFormat(t);
+  const isKnockout = format === "knockout";
+  const isRoundRobin = format === "round-robin";
+  const rrDouble = t.roundRobin?.doubleRound ?? false;
   const koStyle = t.knockout?.style ?? "single";
   const koMatchFormat = t.knockout?.matchFormat ?? "two-game";
+  const [editMenuOpen, setEditMenuOpen] = useState(false);
+  const editMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!editMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        editMenuRef.current &&
+        !editMenuRef.current.contains(e.target as Node)
+      )
+        setEditMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setEditMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [editMenuOpen]);
   const [tab, setTab] = useState(
     t.status === "draft"
       ? "participants"
       : isKnockout && t.status === "finished"
         ? "bracket"
-        : "pairings",
+        : isRoundRobin && t.status === "finished"
+          ? "crosstable"
+          : "pairings",
   );
   const [rosterDraft, setRosterDraft] = useState<{
     selected: Set<string>;
@@ -2335,7 +2597,7 @@ function TournamentDesk({
         </div>
         <div className="button-group">
           {user &&
-            !isKnockout &&
+            format === "swiss" &&
             t.status === "live" &&
             t.rounds.length < t.roundsPlanned && (
               <button
@@ -2367,11 +2629,130 @@ function TournamentDesk({
             <Copy size={15} />
             Paylaş
           </button>
-          {user && t.status === "draft" && (
-            <button className="button secondary small" onClick={onEdit}>
-              <Settings size={15} />
-              Ayarlar
-            </button>
+          {user && (
+            <div className="edit-menu-wrap" ref={editMenuRef}>
+              <button
+                type="button"
+                className="button secondary small"
+                disabled={busy}
+                aria-haspopup="menu"
+                aria-expanded={editMenuOpen}
+                onClick={() => setEditMenuOpen((v) => !v)}
+              >
+                <Pencil size={15} />
+                Düzenle
+              </button>
+              {editMenuOpen && (
+                <div
+                  className="edit-menu-popover"
+                  role="menu"
+                  aria-label="Turnuva düzenleme menüsü"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy}
+                    onClick={() => {
+                      setEditMenuOpen(false);
+                      onRename();
+                    }}
+                  >
+                    <Pencil size={15} />
+                    İsim değiştir
+                  </button>
+                  {t.status === "draft" && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={busy}
+                      onClick={() => {
+                        setEditMenuOpen(false);
+                        onEdit();
+                      }}
+                    >
+                      <Settings size={15} />
+                      Turnuva ayarları
+                    </button>
+                  )}
+                  {t.status === "live" && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={busy}
+                      onClick={() => {
+                        setEditMenuOpen(false);
+                        if (
+                          confirm(
+                            "Son turun TÜM eşlendirmeleri ve sonuçları silinecek. Devam edilsin mi?",
+                          )
+                        )
+                          action(
+                            "round.undo",
+                            { tournamentId: t.id, confirm: true },
+                            "Son tur geri alındı",
+                          );
+                      }}
+                    >
+                      <RotateCcw size={15} />
+                      Son turu geri al
+                    </button>
+                  )}
+                  {user.role === "owner" && t.status === "finished" && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={busy}
+                      onClick={() => {
+                        setEditMenuOpen(false);
+                        if (
+                          confirm(
+                            "Turnuva yeniden açılacak. Verilen dönem puanları geri alınacak ve ratingler yeniden hesaplanacak. Devam?",
+                          )
+                        )
+                          action("tournament.reopen", {
+                            tournamentId: t.id,
+                            confirm: true,
+                          });
+                      }}
+                    >
+                      <RotateCcw size={15} />
+                      Yeniden aç
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busy || (t.status === "draft" && !t.rounds.length)}
+                    title={
+                      t.status === "draft" && !t.rounds.length
+                        ? "Turnuva henüz başlamadı."
+                        : undefined
+                    }
+                    onClick={() => {
+                      setEditMenuOpen(false);
+                      onReset();
+                    }}
+                  >
+                    <RotateCcw size={15} />
+                    Turnuvayı resetle
+                  </button>
+                  <hr className="edit-menu-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="danger-item"
+                    disabled={busy}
+                    onClick={() => {
+                      setEditMenuOpen(false);
+                      onDelete();
+                    }}
+                  >
+                    <Trash2 size={15} />
+                    Turnuvayı sil
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -2411,8 +2792,10 @@ function TournamentDesk({
                     koStyle,
                     t.knockout?.targetSize,
                   )
-                : "Oyuncular bekleniyor"
-              : isKnockout && t.rounds.at(-1)?.label
+                : isRoundRobin
+                  ? roundRobinPreviewText(t.entries.length, rrDouble)
+                  : "Oyuncular bekleniyor"
+              : (isKnockout || isRoundRobin) && t.rounds.at(-1)?.label
                 ? `${t.rounds.length} / ${t.roundsPlanned} tur · ${t.rounds.at(-1)!.label}`
                 : `${t.rounds.length} / ${t.roundsPlanned} tur`}
           </strong>
@@ -2534,12 +2917,20 @@ function TournamentDesk({
                 ["participants", "Oyuncular"],
                 ["info", "Bilgiler"],
               ]
-            : [
-                ["pairings", "Eşlendirmeler"],
-                ["standings", "Sıralama"],
-                ["participants", "Oyuncular"],
-                ["info", "Bilgiler"],
-              ]
+            : isRoundRobin
+              ? [
+                  ["crosstable", "Çapraz tablo"],
+                  ["pairings", "Eşlendirmeler"],
+                  ["standings", "Sıralama"],
+                  ["participants", "Oyuncular"],
+                  ["info", "Bilgiler"],
+                ]
+              : [
+                  ["pairings", "Eşlendirmeler"],
+                  ["standings", "Sıralama"],
+                  ["participants", "Oyuncular"],
+                  ["info", "Bilgiler"],
+                ]
           ).map(([key, label]) => (
             <button
               className={tab === key ? "selected" : ""}
@@ -2596,28 +2987,49 @@ function TournamentDesk({
                         r.matchLosses ?? 0,
                       ]),
                     ]
-                  : [
-                      [
-                        "Sıra",
-                        "Ad",
-                        "İTÜ Elo",
-                        "Resmî rating",
-                        "Puan",
-                        "BH-C1",
-                        "BH",
-                        "SB",
+                  : isRoundRobin
+                    ? [
+                        [
+                          "Sıra",
+                          "Ad",
+                          "İTÜ Elo",
+                          "Resmî rating",
+                          "Puan",
+                          "SB",
+                          "Galibiyet",
+                        ],
+                        ...rows.map((r) => [
+                          `${r.rank}${r.tied ? "=" : ""}`,
+                          r.name,
+                          r.itu,
+                          r.official,
+                          r.score,
+                          r.sb,
+                          r.matchWins ?? 0,
+                        ]),
+                      ]
+                    : [
+                        [
+                          "Sıra",
+                          "Ad",
+                          "İTÜ Elo",
+                          "Resmî rating",
+                          "Puan",
+                          "BH-C1",
+                          "BH",
+                          "SB",
+                        ],
+                        ...rows.map((r) => [
+                          r.rank,
+                          r.name,
+                          r.itu,
+                          r.official,
+                          r.score,
+                          r.bhCut,
+                          r.bh,
+                          r.sb,
+                        ]),
                       ],
-                      ...rows.map((r) => [
-                        r.rank,
-                        r.name,
-                        r.itu,
-                        r.official,
-                        r.score,
-                        r.bhCut,
-                        r.bh,
-                        r.sb,
-                      ]),
-                    ],
               )
             }
           >
@@ -2628,6 +3040,9 @@ function TournamentDesk({
       </div>
       {tab === "bracket" && isKnockout && (
         <BracketView t={t} openPlayer={openPlayer} />
+      )}
+      {tab === "crosstable" && isRoundRobin && (
+        <CrosstableView t={t} openPlayer={openPlayer} />
       )}
       {tab === "pairings" && (
         <div className="card">
@@ -2936,7 +3351,7 @@ function TournamentDesk({
               )}
               {round.games.some((g) => g.result === "absent") && (
                 <p className="footnote inset">
-                  Oynamayanlar:{" "}
+                  {isRoundRobin ? "Serbest tur (Bay):" : "Oynamayanlar:"}{" "}
                   {round.games
                     .filter((g) => g.result === "absent")
                     .map((g) => name(g.white))
@@ -2961,6 +3376,12 @@ function TournamentDesk({
                     <>
                       <th>Aşama / Derece</th>
                       <th>Maç (G–M)</th>
+                    </>
+                  ) : isRoundRobin ? (
+                    <>
+                      <th>Puan</th>
+                      <th title="Sonneborn-Berger">SB</th>
+                      <th>Galibiyet</th>
                     </>
                   ) : (
                     <>
@@ -3022,6 +3443,14 @@ function TournamentDesk({
                               {r.matchWins ?? 0}–{r.matchLosses ?? 0}
                             </b>
                           </td>
+                        </>
+                      ) : isRoundRobin ? (
+                        <>
+                          <td>
+                            <b className="score-value">{fmt(r.score)}</b>
+                          </td>
+                          <td>{fmt(r.sb)}</td>
+                          <td>{r.matchWins ?? 0}</td>
                         </>
                       ) : (
                         <>
@@ -3085,7 +3514,9 @@ function TournamentDesk({
           <p className="footnote">
             {isKnockout
               ? "Sıralama elenilen tura göre belirlenir. Aynı turda elenen oyuncular eşit sıra (“=”) paylaşır."
-              : "Sıralama: Puan → BH-C1 → BH → SB → kayıtlı kura. Tam eşitliklerde “=” gösterilir. Canlı tie-break değerleri geçicidir. Ratingler katılım sırasında kaydedilen değerlerdir."}
+              : isRoundRobin
+                ? "Sıralama: Puan → Kendi aralarındaki maç → Sonneborn-Berger (SB) → Galibiyet sayısı → kayıtlı kura. Tam eşitliklerde “=” gösterilir."
+                : "Sıralama: Puan → BH-C1 → BH → SB → kayıtlı kura. Tam eşitliklerde “=” gösterilir. Canlı tie-break değerleri geçicidir. Ratingler katılım sırasında kaydedilen değerlerdir."}
           </p>
         </>
       )}
@@ -3097,8 +3528,16 @@ function TournamentDesk({
             dirty={rosterDirty}
             changed={rosterChanged}
             savedCount={savedRoster.length}
-            maxPlayers={isKnockout ? (t.knockout?.targetSize ?? 256) : 200}
-            showCap={isKnockout && !!t.knockout?.targetSize}
+            maxPlayers={
+              isKnockout
+                ? (t.knockout?.targetSize ?? 256)
+                : isRoundRobin
+                  ? MAX_ROUND_ROBIN_PLAYERS
+                  : 200
+            }
+            showCap={
+              (isKnockout && !!t.knockout?.targetSize) || isRoundRobin
+            }
             knockoutPreview={
               isKnockout
                 ? knockoutPreviewText(
@@ -3106,7 +3545,9 @@ function TournamentDesk({
                     koStyle,
                     t.knockout?.targetSize,
                   )
-                : undefined
+                : isRoundRobin
+                  ? roundRobinPreviewText(selectedRoster.size, rrDouble)
+                  : undefined
             }
             onDiscard={() => setRosterDraft(null)}
             disabled={busy || disconnected}
@@ -3226,8 +3667,20 @@ function TournamentDesk({
               <dd>
                 {isKnockout
                   ? "FIDE Dünya Kupası sabit eleme ağacı (N+1−x)"
-                  : "FIDE Dutch 2026 · bbpPairings 6.0.0"}
+                  : isRoundRobin
+                    ? "FIDE Berger · Döner Turnuva"
+                    : "FIDE Dutch 2026 · bbpPairings 6.0.0"}
               </dd>
+              {isRoundRobin && (
+                <>
+                  <dt>Devre türü</dt>
+                  <dd>
+                    {rrDouble
+                      ? "Çift Maç (Çift Devre · Rövanşlı)"
+                      : "Tek Maç (Tek Devre)"}
+                  </dd>
+                </>
+              )}
               {isKnockout && (
                 <>
                   {t.knockout?.targetSize && (
@@ -3263,17 +3716,23 @@ function TournamentDesk({
               <dd>
                 {isKnockout
                   ? `${t.roundsPlanned} (${t.knockout?.bracketSize || bracketSizeFor(Math.max(2, t.entries.length))}’lük ağaç)`
-                  : `${t.roundsPlanned} (başlangıçta sabit)`}
+                  : isRoundRobin
+                    ? `${t.roundsPlanned} (FIDE Berger)`
+                    : `${t.roundsPlanned} (başlangıçta sabit)`}
               </dd>
               {!isKnockout && (
                 <>
                   <dt>Skor</dt>
                   <dd>Galibiyet 1 · Beraberlik ½ · Mağlubiyet 0</dd>
-                  <dt>Geç katılım</dt>
-                  <dd>
-                    Sonraki eşlendirilmemiş tur · kaçırılan turlar 0 puan,
-                    rating dışı
-                  </dd>
+                  {format === "swiss" && (
+                    <>
+                      <dt>Geç katılım</dt>
+                      <dd>
+                        Sonraki eşlendirilmemiş tur · kaçırılan turlar 0 puan,
+                        rating dışı
+                      </dd>
+                    </>
+                  )}
                 </>
               )}
               <dt>Dönem puanları</dt>
@@ -3289,7 +3748,7 @@ function TournamentDesk({
             <p className="footnote">
               Kulüp turnuvasıdır; resmî FIDE ratingi üretmez.
             </p>
-            {user && !isKnockout && allDone && (
+            {user && format === "swiss" && allDone && (
               <a
                 className="button secondary small"
                 href={`/api/tournaments/${t.id}/trf`}
@@ -3329,53 +3788,6 @@ function TournamentDesk({
               sonuçlar Elo hesaplamasına girmez.
             </p>
           </div>
-        </div>
-      )}
-      {user && t.status !== "draft" && (
-        <div className="admin-strip">
-          <ShieldCheck size={16} />
-          <span>Yönetici araçları</span>
-          {t.status === "live" && (
-            <button
-              className="text-button danger-text"
-              disabled={busy}
-              onClick={() => {
-                if (
-                  confirm(
-                    "Son turun TÜM eşlendirmeleri ve sonuçları silinecek. Devam edilsin mi?",
-                  )
-                )
-                  action(
-                    "round.undo",
-                    { tournamentId: t.id, confirm: true },
-                    "Son tur geri alındı",
-                  );
-              }}
-            >
-              <RotateCcw size={14} />
-              Son turu geri al
-            </button>
-          )}
-          {user.role === "owner" && t.status === "finished" && (
-            <button
-              className="text-button danger-text"
-              disabled={busy}
-              onClick={() => {
-                if (
-                  confirm(
-                    "Turnuva yeniden açılacak. Verilen dönem puanları geri alınacak ve ratingler yeniden hesaplanacak. Devam?",
-                  )
-                )
-                  action("tournament.reopen", {
-                    tournamentId: t.id,
-                    confirm: true,
-                  });
-              }}
-            >
-              <RotateCcw size={14} />
-              Yeniden aç
-            </button>
-          )}
         </div>
       )}
     </>
@@ -3584,6 +3996,7 @@ function PlayerProfile({
   owner,
   canEdit,
   onEdit,
+  onOpenPlayer,
   onOverride,
 }: {
   player: Player;
@@ -3591,6 +4004,7 @@ function PlayerProfile({
   owner: boolean;
   canEdit: boolean;
   onEdit: () => void;
+  onOpenPlayer: (id: string) => void;
   onOverride: (v: number, r: string) => Promise<void>;
 }) {
   const events = state.tournaments
@@ -3599,6 +4013,7 @@ function PlayerProfile({
         t.status === "finished" && t.entries.some((e) => e.playerId === p.id),
     )
     .sort((a, b) => a.finalizedAt!.localeCompare(b.finalizedAt!));
+  const gameHistory = playerTournamentGameHistory(state, p.id);
   const changes = events.flatMap((t) => {
     const c = t.ratingChanges.find((c) => c.playerId === p.id);
     return c?.after === null || !c ? [] : [{ date: t.date, rating: c.after! }];
@@ -3607,6 +4022,8 @@ function PlayerProfile({
   const min = Math.min(...values) - 50,
     max = Math.max(...values) + 50;
   const [saving, setSaving] = useState(false);
+  const signedDelta = (d: number) =>
+    d > 0 ? `+${fmt(d)}` : d < 0 ? `−${fmt(Math.abs(d))}` : "0";
   return (
     <div>
       <div className="profile-summary">
@@ -3667,29 +4084,109 @@ function PlayerProfile({
       {[...events].reverse().map((t) => {
         const r = standings(t).find((r) => r.playerId === p.id)!;
         const c = t.ratingChanges.find((c) => c.playerId === p.id);
+        const games = gameHistory.get(t.id) ?? [];
         return (
-          <div className="profile-event" key={t.id}>
-            <span className={r.rank <= 3 && !r.tied ? `medal medal-${r.rank}` : "place"}>
-              {r.rank}
-              {r.tied ? "=" : ""}
-            </span>
-            <div>
-              <strong>{t.name}</strong>
-              <small>
-                {date(t.date)} ·{" "}
-                {tournamentFormat(t) === "knockout"
-                  ? (r.stageLabel ?? `${r.rank}. sıra`)
-                  : `${fmt(r.score)} puan`}
-              </small>
-            </div>
-            <b>
-              {c?.after ?? "—"}
-              {c?.delta !== null && c?.delta !== undefined && (
-                <small className={c.delta >= 0 ? "positive" : "negative"}>
-                  {signed(c.delta)}
+          <div className="profile-event-block" key={t.id}>
+            <div className="profile-event">
+              <span
+                className={
+                  r.rank <= 3 && !r.tied ? `medal medal-${r.rank}` : "place"
+                }
+              >
+                {r.rank}
+                {r.tied ? "=" : ""}
+              </span>
+              <div>
+                <strong>{t.name}</strong>
+                <small>
+                  {date(t.date)} ·{" "}
+                  {tournamentFormat(t) === "knockout"
+                    ? (r.stageLabel ?? `${r.rank}. sıra`)
+                    : `${fmt(r.score)} puan`}
                 </small>
-              )}
-            </b>
+              </div>
+              <b>
+                {c?.after ?? "—"}
+                {c?.delta !== null && c?.delta !== undefined && (
+                  <small className={c.delta >= 0 ? "positive" : "negative"}>
+                    {signed(c.delta)}
+                  </small>
+                )}
+              </b>
+            </div>
+            {games.length > 0 && (
+              <ul className="profile-games" aria-label={`${t.name} maçları`}>
+                {games.map((g, gi) => (
+                  <li key={`${g.round}-${g.legIndex ?? 0}-${gi}`}>
+                    <span className="pg-round">
+                      T{g.round}
+                      {g.legIndex ? `.${g.legIndex}` : ""}
+                    </span>
+                    <span className="pg-color">
+                      {g.color === "w" ? (
+                        <i className="piece-dot white-piece" title="Beyaz" />
+                      ) : g.color === "b" ? (
+                        <i className="piece-dot black-piece" title="Siyah" />
+                      ) : (
+                        <span className="pg-color-empty">—</span>
+                      )}
+                    </span>
+                    <span className="pg-opp">
+                      {g.opponentId ? (
+                        <button
+                          type="button"
+                          className="pg-opp-btn"
+                          onClick={() => onOpenPlayer(g.opponentId!)}
+                        >
+                          {g.opponentName}
+                        </button>
+                      ) : (
+                        <span className="muted">{g.opponentName}</span>
+                      )}
+                      {g.opponentRating !== null && (
+                        <small className="pg-opp-rating">
+                          {g.opponentRating}
+                        </small>
+                      )}
+                    </span>
+                    <span
+                      className={`pg-score ${g.score === 1 ? "win" : g.score === 0.5 ? "draw" : "loss"}`}
+                    >
+                      {g.scoreText}
+                      {g.armageddon && (
+                        <small
+                          className="pg-arm"
+                          title={
+                            g.armageddon === "win"
+                              ? "Armageddon galibiyeti"
+                              : "Armageddon mağlubiyeti"
+                          }
+                        >
+                          Arm {g.armageddon === "win" ? "+" : "−"}
+                        </small>
+                      )}
+                    </span>
+                    <span className="pg-delta">
+                      {g.eloDelta !== null ? (
+                        <small
+                          className={
+                            g.eloDelta > 0
+                              ? "positive"
+                              : g.eloDelta < 0
+                                ? "negative"
+                                : "muted"
+                          }
+                        >
+                          {signedDelta(g.eloDelta)}
+                        </small>
+                      ) : g.initialPerformance ? (
+                        <small className="muted">ilk</small>
+                      ) : null}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         );
       })}
@@ -3996,6 +4493,9 @@ function auditLabel(action: string) {
         "player.create": "Oyuncu eklendi",
         "player.update": "Oyuncu düzenlendi",
         "tournament.create": "Turnuva oluşturuldu",
+        "tournament.rename": "Turnuva adı değiştirildi",
+        "tournament.reset": "Turnuva sıfırlandı",
+        "tournament.delete": "Turnuva silindi",
         "tournament.entries": "Katılımcılar kaydedildi",
         "tournament.playerCreate": "Oyuncu oluşturulup turnuvaya eklendi",
         "tournament.lateEntry": "Geç katılım eklendi",

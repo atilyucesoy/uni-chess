@@ -299,10 +299,150 @@ function knockoutStandings(t: Tournament): Standing[] {
   return rows.map(({ _tier: _ignored, ...standing }) => standing);
 }
 
+function roundRobinStandings(t: Tournament): Standing[] {
+  const scores = new Map<string, number>();
+  const wins = new Map<string, number>();
+  const losses = new Map<string, number>();
+  // Pairwise results: playerId -> opponentId -> array of player's scores in decided games
+  const headToHead = new Map<string, Map<string, number[]>>();
+
+  for (const e of t.entries) {
+    scores.set(e.playerId, 0);
+    wins.set(e.playerId, 0);
+    losses.set(e.playerId, 0);
+    headToHead.set(e.playerId, new Map());
+  }
+
+  for (const r of t.rounds) {
+    for (const g of r.games) {
+      if (!g.black || !g.result) continue;
+      const wScore = scoreOf(g.result, true);
+      const bScore = scoreOf(g.result, false);
+      scores.set(g.white, (scores.get(g.white) ?? 0) + wScore);
+      scores.set(g.black, (scores.get(g.black) ?? 0) + bScore);
+      if (wScore === 1) wins.set(g.white, (wins.get(g.white) ?? 0) + 1);
+      if (bScore === 1) wins.set(g.black, (wins.get(g.black) ?? 0) + 1);
+      if (wScore === 0 && g.result !== "absent")
+        losses.set(g.white, (losses.get(g.white) ?? 0) + 1);
+      if (bScore === 0 && g.result !== "absent")
+        losses.set(g.black, (losses.get(g.black) ?? 0) + 1);
+
+      const wMap = headToHead.get(g.white);
+      if (wMap) {
+        const arr = wMap.get(g.black) ?? [];
+        arr.push(wScore);
+        wMap.set(g.black, arr);
+      }
+      const bMap = headToHead.get(g.black);
+      if (bMap) {
+        const arr = bMap.get(g.white) ?? [];
+        arr.push(bScore);
+        bMap.set(g.white, arr);
+      }
+    }
+  }
+
+  const sbMap = new Map<string, number>();
+  for (const e of t.entries) {
+    let sb = 0;
+    const opps = headToHead.get(e.playerId);
+    if (opps) {
+      for (const [oppId, gameScores] of opps) {
+        const oppTotal = scores.get(oppId) ?? 0;
+        for (const s of gameScores) sb += oppTotal * s;
+      }
+    }
+    sbMap.set(e.playerId, sb);
+  }
+
+  // Direct encounter (FIDE C.07): applies within a tied-score group iff every
+  // pair in that group has played the full expected number of games against each other.
+  const expectedBetween = t.roundRobin?.doubleRound ? 2 : 1;
+  const directScore = new Map<string, number>();
+  const byScore = new Map<number, string[]>();
+  for (const e of t.entries) {
+    const s = scores.get(e.playerId) ?? 0;
+    const list = byScore.get(s) ?? [];
+    list.push(e.playerId);
+    byScore.set(s, list);
+  }
+  for (const group of byScore.values()) {
+    if (group.length < 2) continue;
+    let allMet = true;
+    for (let i = 0; i < group.length && allMet; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        const played = headToHead.get(group[i])?.get(group[j])?.length ?? 0;
+        if (played < expectedBetween) {
+          allMet = false;
+          break;
+        }
+      }
+    }
+    if (!allMet) continue;
+    for (const id of group) {
+      let sum = 0;
+      for (const other of group) {
+        if (other === id) continue;
+        for (const s of headToHead.get(id)?.get(other) ?? []) sum += s;
+      }
+      directScore.set(id, sum);
+    }
+  }
+
+  const rows: (Standing & { _de: number })[] = t.entries.map((e) => ({
+    playerId: e.playerId,
+    name: e.name,
+    number: e.number,
+    score: scores.get(e.playerId) ?? 0,
+    bh: 0,
+    bhCut: 0,
+    sb: sbMap.get(e.playerId) ?? 0,
+    rank: 0,
+    tied: false,
+    itu: e.itu,
+    official: e.official,
+    officialType: e.officialType,
+    matchWins: wins.get(e.playerId) ?? 0,
+    matchLosses: losses.get(e.playerId) ?? 0,
+    _de: directScore.get(e.playerId) ?? 0,
+  }));
+
+  const equal = (a: (typeof rows)[number], b: (typeof rows)[number]) =>
+    a.score === b.score &&
+    a._de === b._de &&
+    a.sb === b.sb &&
+    (a.matchWins ?? 0) === (b.matchWins ?? 0);
+
+  const lot = (id: string) => {
+    const i = t.lotOrder.indexOf(id);
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+
+  rows.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b._de - a._de ||
+      b.sb - a.sb ||
+      (b.matchWins ?? 0) - (a.matchWins ?? 0) ||
+      lot(a.playerId) - lot(b.playerId) ||
+      a.number - b.number,
+  );
+
+  rows.forEach((r, i) => {
+    const tiedGroup = rows.filter((x) => equal(r, x));
+    const resolved = tiedGroup.every((x) => t.lotOrder.includes(x.playerId));
+    r.tied = tiedGroup.length > 1 && !resolved;
+    r.rank = r.tied ? rows.findIndex((x) => equal(r, x)) + 1 : i + 1;
+  });
+
+  return rows.map(({ _de: _ignored, ...standing }) => standing);
+}
+
 // FIDE C.07, effective March 2026, art. 16. All unplayed rounds are
 // represented explicitly, including post-withdrawal zero-point absences.
 export function standings(t: Tournament): Standing[] {
   if (tournamentFormat(t) === "knockout") return knockoutStandings(t);
+  if (tournamentFormat(t) === "round-robin") return roundRobinStandings(t);
   const records = new Map(
     t.entries.map((e) => [
       e.playerId,

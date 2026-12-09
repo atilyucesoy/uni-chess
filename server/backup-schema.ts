@@ -55,7 +55,7 @@ export const backupSchema = z
           name: z.string(),
           date: z.iso.date(),
           semester: z.string(),
-          format: z.enum(["swiss", "knockout"]).optional(),
+          format: z.enum(["swiss", "knockout", "round-robin"]).optional(),
           knockout: z
             .object({
               style: z.enum(["single", "double"]),
@@ -65,7 +65,12 @@ export const backupSchema = z
               bracketSize: z.number().int().nonnegative(),
             })
             .optional(),
-          roundsPlanned: z.number().int().min(1).max(20),
+          roundRobin: z
+            .object({
+              doubleRound: z.boolean(),
+            })
+            .optional(),
+          roundsPlanned: z.number().int().min(1).max(64),
           timeControl: z.string(),
           variant: z.string().optional(),
           countsPoints: z.boolean(),
