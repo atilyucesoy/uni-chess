@@ -1630,6 +1630,17 @@
 }
 
 /* ── Player Profile Per-Game Opponent & Elo Breakdown ───────────────────── */
+.rating-chart-value {
+  font-size: 12px;
+  font-weight: 700;
+  fill: var(--text);
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: var(--hover);
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
+  user-select: none;
+}
 .profile-event-block {
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1643,6 +1654,55 @@
   margin: 0;
   padding: 10px 12px;
   background: var(--hover);
+}
+.profile-event-block .profile-event .place {
+  min-width: 32px;
+  height: 32px;
+  width: auto;
+  padding: 0 3px 1px 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: #fafaf8;
+  border: 1.5px solid #dad9d2;
+  color: #6b6760;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-theme="dark"] .profile-event-block .profile-event .place {
+  background: color-mix(in srgb, var(--surface) 78%, #ffffff 10%);
+  border-color: color-mix(in srgb, var(--border) 62%, #ffffff 22%);
+  color: color-mix(in srgb, var(--text) 82%, var(--muted));
+}
+.profile-event-block .profile-event .medal {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0 1px 2px;
+  font-size: 12.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.profile-event-block .profile-event .medal:after {
+  left: 11px;
+}
+.profile-event-block .profile-event .medal-1 {
+  color: #876818;
+}
+.profile-event-block .profile-event .medal-2 {
+  background: #e2e5e9;
+  color: #555c65;
+  border-color: #c1c7cf;
+  box-shadow: inset 0 0 0 3px #f0f2f5;
+}
+.profile-event-block .profile-event .medal-3 {
+  color: #93643d;
 }
 .profile-games {
   list-style: none;

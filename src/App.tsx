@@ -4021,6 +4021,41 @@ function PlayerProfile({
   const values = changes.map((c) => c.rating);
   const min = Math.min(...values) - 50,
     max = Math.max(...values) + 50;
+  const chartW = 500;
+  const chartH = 148;
+  const padX = 32;
+  const topY = 34;
+  const bottomY = 114;
+  const chartPoints = changes.map((c, i) => {
+    const x =
+      changes.length > 1
+        ? padX + (i * (chartW - padX * 2)) / (changes.length - 1)
+        : chartW / 2;
+    const y = bottomY - ((c.rating - min) / (max - min)) * (bottomY - topY);
+    return { ...c, x, y };
+  });
+  const chartNodes = chartPoints.reduce<
+    Array<(typeof chartPoints)[number] & { labelY: number }>
+  >((acc, pt, i) => {
+    const prev = chartPoints[i - 1];
+    const next = chartPoints[i + 1];
+    const isValley = Boolean(prev && next && pt.y > prev.y && pt.y > next.y);
+    let placeBelow = isValley;
+    const prevNode = acc[i - 1];
+    if (prevNode) {
+      const candY = placeBelow ? pt.y + 18 : pt.y - 11;
+      if (
+        Math.abs(pt.x - prevNode.x) < 42 &&
+        Math.abs(candY - prevNode.labelY) < 15
+      ) {
+        placeBelow = !placeBelow;
+      }
+    }
+    const rawLabelY = placeBelow ? pt.y + 18 : pt.y - 11;
+    const labelY = Math.max(15, Math.min(chartH - 6, rawLabelY));
+    acc.push({ ...pt, labelY });
+    return acc;
+  }, []);
   const [saving, setSaving] = useState(false);
   const signedDelta = (d: number) =>
     d > 0 ? `+${fmt(d)}` : d < 0 ? `−${fmt(Math.abs(d))}` : "0";
@@ -4045,30 +4080,42 @@ function PlayerProfile({
       </div>
       {changes.length > 1 && (
         <div className="rating-chart">
-          <span className="eyebrow">İTÜ ELO GELİŞİMİ</span>
+          <span className="eyebrow">İTÜ ELO DEĞİŞİMİ</span>
           <svg
-            viewBox="0 0 500 130"
+            viewBox={`0 0 ${chartW} ${chartH}`}
             role="img"
-            aria-label="Turnuvalara göre İTÜ Elo grafiği"
+            aria-label="Turnuvalara göre İTÜ Elo değişim grafiği"
           >
             <path
-              d={`M ${changes.map((c, i) => `${20 + (i * 460) / (changes.length - 1)},${110 - ((c.rating - min) / (max - min)) * 90}`).join(" L ")}`}
+              d={`M ${chartNodes.map((pt) => `${pt.x},${pt.y}`).join(" L ")}`}
               fill="none"
               stroke="var(--accent)"
               strokeWidth="3"
+              strokeLinejoin="round"
+              strokeLinecap="round"
             />
-            {changes.map((c, i) => (
-              <circle
-                key={i}
-                cx={20 + (i * 460) / (changes.length - 1)}
-                cy={110 - ((c.rating - min) / (max - min)) * 90}
-                r="4"
-                fill="var(--accent)"
-              >
+            {chartNodes.map((pt, i) => (
+              <g key={i} className="rating-chart-node">
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r="4.5"
+                  fill="var(--accent)"
+                  stroke="var(--hover)"
+                  strokeWidth="2"
+                />
+                <text
+                  x={pt.x}
+                  y={pt.labelY}
+                  textAnchor="middle"
+                  className="rating-chart-value"
+                >
+                  {pt.rating}
+                </text>
                 <title>
-                  {c.date}: {c.rating}
+                  {pt.date}: {pt.rating}
                 </title>
-              </circle>
+              </g>
             ))}
           </svg>
           <div className="chart-labels">
@@ -4093,8 +4140,7 @@ function PlayerProfile({
                   r.rank <= 3 && !r.tied ? `medal medal-${r.rank}` : "place"
                 }
               >
-                {r.rank}
-                {r.tied ? "=" : ""}
+                {r.rank}.{r.tied ? "=" : ""}
               </span>
               <div>
                 <strong>{t.name}</strong>
