@@ -1638,9 +1638,9 @@ function ClubApp({
                                 <td>{row.events}</td>
                                 <td className="medals-cell">
                                   <MedalRack
-                                    golds={row.places.filter((x) => x === 1).length}
-                                    silvers={row.places.filter((x) => x === 2).length}
-                                    bronzes={row.places.filter((x) => x === 3).length}
+                                    golds={row.medals.gold}
+                                    silvers={row.medals.silver}
+                                    bronzes={row.medals.bronze}
                                   />
                                 </td>
                                 <td>

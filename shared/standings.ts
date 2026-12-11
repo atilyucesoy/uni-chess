@@ -579,6 +579,7 @@ export function championship(state: PublicState, semester: string) {
       events: number;
       wins: number;
       places: number[];
+      medals: { gold: number; silver: number; bronze: number };
     }
   >();
   const playerById = new Map(state.players.map((p) => [p.id, p]));
@@ -600,6 +601,7 @@ export function championship(state: PublicState, semester: string) {
         events: 0,
         wins: 0,
         places: [],
+        medals: { gold: 0, silver: 0, bronze: 0 },
       };
       const eligibleRank =
         isKnockout && r.tied
@@ -615,8 +617,12 @@ export function championship(state: PublicState, semester: string) {
         row.points += F1[i] ?? 0;
       }
       row.events++;
-      row.wins += eligibleRank === 1 && !(isKnockout && r.tied) ? 1 : 0;
+      row.wins += r.rank === 1 && !r.tied ? 1 : 0;
       row.places.push(eligibleRank);
+      // Medals always reflect actual tournament finishing rank (including guests).
+      if (r.rank === 1) row.medals.gold++;
+      else if (r.rank === 2) row.medals.silver++;
+      else if (r.rank === 3) row.medals.bronze++;
       totals.set(r.playerId, row);
     });
   }

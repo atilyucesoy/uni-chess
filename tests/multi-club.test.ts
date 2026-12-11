@@ -124,7 +124,8 @@ test("guest players earn club Elo normally but are automatically excluded from G
   assert.ok(guestAfter.itu !== null && guestAfter.itu > 1900);
   assert.equal(guestAfter.games, 3);
 
-  // Guest is excluded from Grand Prix, and İTÜ Birinci receives 1st-place 25 pts!
+  // Guest is excluded from Grand Prix points (İTÜ Birinci gets 25 pts),
+  // while medals reflect actual tournament finishing rank (Guest 1st -> İTÜ Birinci gets Silver, not Gold).
   const gp = championship(state, state.activeSemester);
   assert.equal(gp.length, 3);
   assert.equal(
@@ -133,11 +134,14 @@ test("guest players earn club Elo normally but are automatically excluded from G
   );
   assert.equal(gp[0].playerId, itu1Id);
   assert.equal(gp[0].points, 25);
-  assert.equal(gp[0].wins, 1);
+  assert.equal(gp[0].wins, 0);
+  assert.deepEqual(gp[0].medals, { gold: 0, silver: 1, bronze: 0 });
   assert.equal(gp[1].playerId, itu2Id);
   assert.equal(gp[1].points, 18);
+  assert.deepEqual(gp[1].medals, { gold: 0, silver: 0, bronze: 1 });
   assert.equal(gp[2].playerId, itu3Id);
   assert.equal(gp[2].points, 15);
+  assert.deepEqual(gp[2].medals, { gold: 0, silver: 0, bronze: 0 });
 });
 
 test("tenant-scoped auth strictly isolates Hacettepe owner from ITU while superadmin accesses all clubs", () => {
