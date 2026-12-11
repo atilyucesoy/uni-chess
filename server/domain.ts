@@ -254,7 +254,6 @@ export async function applyAction(
     return;
   }
   if (action === "policy.save") {
-    requireThat(owner, "Bu işlem kulüp yöneticisine açık.");
     state.policy = policySchema.parse({ ...state.policy, ...p });
     return;
   }

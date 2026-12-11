@@ -115,7 +115,7 @@ export default function SettingsPage({
             <RatingPolicyForm
               key={JSON.stringify(state.policy)}
               policy={state.policy}
-              owner={owner}
+              canEdit={true}
               onSave={(policy) => action("policy.save", policy)}
             />
             <div className="info-box">

@@ -289,6 +289,18 @@ test("API: private data, organizer permissions, edit conflicts, origin checks, b
         },
       })
     ).status(),
+  ).toBe(200);
+  const afterPolicy = await (await organizer.get("/api/state")).json();
+  expect(
+    (
+      await organizer.post("/api/action", {
+        data: {
+          revision: afterPolicy.revision,
+          action: "ratings.recalculate",
+          payload: { confirm: true },
+        },
+      })
+    ).status(),
   ).toBe(400);
   const backup = await request.get("/api/backup");
   expect(backup.ok()).toBeTruthy();

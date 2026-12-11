@@ -64,6 +64,53 @@ export function GuestBadge({
   );
 }
 
+const MEDAL_LABELS: Record<1 | 2 | 3, string> = {
+  1: "Altın madalya (1. sıra)",
+  2: "Gümüş madalya (2. sıra)",
+  3: "Bronz madalya (3. sıra)",
+};
+
+export function MedalRack({
+  golds,
+  silvers,
+  bronzes,
+}: {
+  golds: number;
+  silvers: number;
+  bronzes: number;
+}) {
+  const total = golds + silvers + bronzes;
+  if (!total) return <span className="muted">—</span>;
+  const parts: string[] = [];
+  if (golds) parts.push(`${golds} Altın`);
+  if (silvers) parts.push(`${silvers} Gümüş`);
+  if (bronzes) parts.push(`${bronzes} Bronz`);
+  const summary = parts.join(" · ");
+  const items: Array<1 | 2 | 3> = [
+    ...Array<1>(golds).fill(1),
+    ...Array<2>(silvers).fill(2),
+    ...Array<3>(bronzes).fill(3),
+  ];
+  return (
+    <span
+      className={`medal-rack${total >= 7 ? " medal-rack-dense" : ""}`}
+      title={summary}
+      aria-label={summary}
+    >
+      {items.map((place, idx) => (
+        <span
+          key={`${place}-${idx}`}
+          className={`medal medal-${place} rack-medal`}
+          title={MEDAL_LABELS[place]}
+          aria-label={MEDAL_LABELS[place]}
+        >
+          {place}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export function Rating({
   itu,
   official,

@@ -58,6 +58,7 @@ import {
   ClubMark,
   Empty,
   GuestBadge,
+  MedalRack,
   Rating,
   SearchBox,
   TournamentRow,
@@ -1604,7 +1605,7 @@ function ClubApp({
                             <th>Oyuncu</th>
                             <th>Dönem puanı</th>
                             <th>Turnuva</th>
-                            <th>Birincilik</th>
+                            <th>Madalyalar</th>
                             <th>{club.ratingLabel} / Resmî</th>
                           </tr>
                         </thead>
@@ -1635,7 +1636,13 @@ function ClubApp({
                                   <b className="points-value">{row.points}</b>
                                 </td>
                                 <td>{row.events}</td>
-                                <td>{row.wins || "—"}</td>
+                                <td className="medals-cell">
+                                  <MedalRack
+                                    golds={row.places.filter((x) => x === 1).length}
+                                    silvers={row.places.filter((x) => x === 2).length}
+                                    bronzes={row.places.filter((x) => x === 3).length}
+                                  />
+                                </td>
                                 <td>
                                   <Rating
                                     itu={p.itu}

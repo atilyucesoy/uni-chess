@@ -5,11 +5,11 @@ import { useClub } from "../lib/club";
 
 export default function RatingPolicyForm({
   policy,
-  owner,
+  canEdit,
   onSave,
 }: {
   policy: Policy;
-  owner: boolean;
+  canEdit: boolean;
   onSave: (policy: Policy) => Promise<boolean>;
 }) {
   const club = useClub();
@@ -42,7 +42,7 @@ export default function RatingPolicyForm({
         setSaving(false);
       }}
     >
-      <fieldset disabled={!owner || saving}>
+      <fieldset disabled={!canEdit || saving}>
         <label className="field">
           <span>Derecesiz oyuncunun ilk {club.ratingLabel}’su</span>
           <select
@@ -129,7 +129,7 @@ export default function RatingPolicyForm({
             />
           </label>
         </div>
-        <button className="button" type="submit" disabled={!owner || saving}>
+        <button className="button" type="submit" disabled={!canEdit || saving}>
           <Check size={16} />
           {saving ? "Kaydediliyor…" : "Politikayı kaydet"}
         </button>

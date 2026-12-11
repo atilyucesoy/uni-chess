@@ -386,11 +386,15 @@ test("Buchholz and SB known four-player fixture", async () => {
   assert.equal(r.bhCut, 2.5);
   assert.equal(r.sb, 3);
 });
-test("organizers cannot change rating policy or history", async () => {
+test("organizers can update rating policy but cannot recalculate history", async () => {
   const { state } = await fixture();
-  await assert.rejects(() =>
-    applyAction(state, "policy.save", DEFAULT_POLICY, false),
+  await applyAction(
+    state,
+    "policy.save",
+    { ...DEFAULT_POLICY, provisionalK: 36 },
+    false,
   );
+  assert.equal(state.policy.provisionalK, 36);
   await assert.rejects(() =>
     applyAction(state, "ratings.recalculate", { confirm: true }, false),
   );
