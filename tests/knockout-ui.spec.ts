@@ -38,7 +38,7 @@ test("Kupa (Eleme): Tek Elemeli 2 Oyun + Armageddon, BracketView, Projection, GP
     );
   }
 
-  await page.goto("/#tournaments");
+  await page.goto("/itu#tournaments");
   await page.getByRole("button", { name: "Yeni turnuva", exact: true }).click();
 
   // Switch to Kupa (Eleme) and verify GP & ITU Elo default to unchecked + power-of-2 capacity defaults to 64
@@ -154,7 +154,7 @@ test("Kupa (Eleme): Tek Elemeli 2 Oyun + Armageddon, BracketView, Projection, GP
   await expect(page.getByText("2 – 0").first()).toBeVisible();
 
   // Now verify Çift Elemeli + Grand Final Reset via UI!
-  await page.goto("/#tournaments");
+  await page.goto("/itu#tournaments");
   await page.getByRole("button", { name: "Yeni turnuva", exact: true }).click();
   await dialog.getByRole("radio", { name: /Kupa \(Eleme\)/ }).click();
   await dialog.getByLabel("Eleme türü").selectOption("double");

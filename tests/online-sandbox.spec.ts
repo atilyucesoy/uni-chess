@@ -66,7 +66,7 @@ test("production HTTPS: shared organizer can complete and reset a test event wit
   });
   const page = await context.newPage();
   page.on("dialog", (d) => d.accept());
-  await page.goto(base + "/#sandbox");
+  await page.goto(base + "/itu#sandbox");
   await page
     .getByRole("button", { name: "Denemek için yönetici girişi" })
     .click();
@@ -90,7 +90,7 @@ test("production HTTPS: shared organizer can complete and reset a test event wit
   expect(state.state.players).toEqual([]);
   expect(state.state.tournaments).toEqual([]);
   const sandboxCookie = (await context.cookies()).find(
-    (c) => c.name === "itu_sandbox",
+    (c) => c.name === "unichess_sandbox",
   )!;
   expect(sandboxCookie.secure).toBe(true);
   expect(sandboxCookie.httpOnly).toBe(true);

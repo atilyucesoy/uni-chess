@@ -11,7 +11,12 @@ if (!file || !process.argv.includes("--confirm-replace"))
 const backup = backupSchema.parse(
   JSON.parse(await readFile(resolve(file), "utf8")),
 );
-const store = createStore();
+const clubFlagIdx = process.argv.indexOf("--club");
+const clubSlug =
+  clubFlagIdx >= 0 && process.argv[clubFlagIdx + 1]
+    ? process.argv[clubFlagIdx + 1]
+    : "itu";
+const store = createStore(clubSlug);
 const current = await store.load();
 await mkdir("data/recovery", { recursive: true, mode: 0o700 });
 const safetyCopy = `data/recovery/before-restore-${Date.now()}.json`;

@@ -51,9 +51,27 @@ export async function verifyEngine() {
     throw new Error("Eşlendirme motoru başlangıç kontrolünü geçemedi.");
 }
 
-export function toTrf(t: Tournament, pairing = false) {
+function asciiTitle(text: string) {
+  return text
+    .replaceAll("İ", "I")
+    .replaceAll("ı", "i")
+    .replaceAll("Ğ", "G")
+    .replaceAll("ğ", "g")
+    .replaceAll("Ü", "U")
+    .replaceAll("ü", "u")
+    .replaceAll("Ş", "S")
+    .replaceAll("ş", "s")
+    .replaceAll("Ö", "O")
+    .replaceAll("ö", "o")
+    .replaceAll("Ç", "C")
+    .replaceAll("ç", "c")
+    .replace(/[^\x20-\x7e]/g, "")
+    .trim() || "UniChess";
+}
+
+export function toTrf(t: Tournament, pairing = false, clubTitle = "UniChess") {
   const lines = [
-    `012 ITU Chess Club`,
+    `012 ${asciiTitle(clubTitle)}`,
     `142 ${t.roundsPlanned}`,
     `152 ${t.initialColor.toUpperCase()}`,
     "192 FIDE_DUTCH_2025",
@@ -111,7 +129,7 @@ export async function pair(
   t: Tournament,
 ): Promise<{ games: Game[]; trf: string; engine: string }> {
   const trf = toTrf(t, true);
-  const dir = await mkdtemp(join(tmpdir(), "itu-chess-"));
+  const dir = await mkdtemp(join(tmpdir(), "uni-chess-"));
   try {
     const file = join(dir, "tournament.trf");
     await writeFile(file, trf);

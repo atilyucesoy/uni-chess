@@ -43,7 +43,7 @@ test("organizer adds a registered player and a new player without changing the c
   const published = snap.state.tournaments.find(
     (x: { id: string }) => x.id === t.id,
   ).rounds[0];
-  await page.goto(`/#tournament/${t.id}`);
+  await page.goto(`/itu#tournament/${t.id}`);
   await page
     .getByRole("button", { name: "Geç katılım ekle", exact: true })
     .click();

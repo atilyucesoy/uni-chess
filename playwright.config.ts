@@ -9,6 +9,7 @@ export default defineConfig({
     "rating-draft-ui.spec.ts",
     "knockout-ui.spec.ts",
     "round-robin-manage.spec.ts",
+    "multi-club.spec.ts",
   ],
   fullyParallel: false,
   workers: 1,

@@ -50,11 +50,26 @@ export const policySchema = z.object({
   initialPerformanceCapEnabled: z.boolean().default(false),
   initialPerformanceCap: rating.default(1900),
 });
-const playerSchema = z.object({
-  name: text,
-  official: rating.nullable(),
-  officialType: z.enum(["ELO", "UKD"]),
-});
+const playerSchema = z
+  .object({
+    name: text,
+    official: rating.nullable(),
+    officialType: z.enum(["ELO", "UKD"]),
+    guest: z.boolean().optional(),
+    affiliation: z.string().trim().max(40).optional(),
+  })
+  .transform((val) => {
+    const guest = val.guest === true;
+    const affiliation =
+      guest && val.affiliation ? val.affiliation : undefined;
+    return {
+      name: val.name,
+      official: val.official,
+      officialType: val.officialType,
+      ...(guest ? { guest: true as const } : {}),
+      ...(affiliation ? { affiliation } : {}),
+    };
+  });
 const knockoutInputSchema = z.object({
   style: z.enum(["single", "double"]),
   matchFormat: z.enum(["single-game", "two-game"]),
@@ -190,7 +205,13 @@ export async function applyAction(
         ),
         "Bu isim zaten kayıtlı.",
       );
-      Object.assign(player, input);
+      Object.assign(player, {
+        name: input.name,
+        official: input.official,
+        officialType: input.officialType,
+        guest: input.guest,
+        affiliation: input.affiliation,
+      });
     }
     return;
   }
@@ -392,6 +413,8 @@ export async function applyAction(
       number: 0,
       withdrawn: false,
       joinedRound: 1,
+      ...(p.guest ? { guest: true } : {}),
+      ...(p.affiliation ? { affiliation: p.affiliation } : {}),
     }));
     // Registry + participant list are saved together by the outer CAS. A failure
     // above cannot leave an orphan profile or discard the user's unsaved picks.
@@ -490,6 +513,8 @@ export async function applyAction(
         number: 0,
         withdrawn: false,
         joinedRound,
+        ...(player.guest ? { guest: true } : {}),
+        ...(player.affiliation ? { affiliation: player.affiliation } : {}),
       });
     // FIDE C.04.2 2.4–2.5: appropriate provisional TPNs for late entries.
     // Games reference stable player UUIDs; published boards, colours, results and
@@ -685,6 +710,8 @@ export async function applyAction(
         number: 0,
         withdrawn: false,
         joinedRound: 1,
+        ...(player.guest ? { guest: true } : {}),
+        ...(player.affiliation ? { affiliation: player.affiliation } : {}),
       };
     });
     if (isKnockout && t.knockout) {
@@ -750,6 +777,8 @@ export async function applyAction(
           itu: t.countsRating ? player.itu : null,
           official: player.official,
           officialType: player.officialType,
+          guest: player.guest,
+          affiliation: player.affiliation,
           seed: tournamentSeedRating(
             player,
             t.policy.reference,

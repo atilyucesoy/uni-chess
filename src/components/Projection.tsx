@@ -10,6 +10,7 @@ import {
   bracketSectionLabel,
   knockoutScoreText,
 } from "../../shared/knockout";
+import { useClub } from "../lib/club";
 
 function score(result: Game["result"]) {
   return (
@@ -31,10 +32,12 @@ function Player({
   entry,
   fontSize,
   officialOnly = false,
+  brandPrefix,
 }: {
   entry: Entry;
   fontSize: number;
   officialOnly?: boolean;
+  brandPrefix: string;
 }) {
   return (
     <div className="projection-player">
@@ -42,7 +45,11 @@ function Player({
         {entry.name}
       </span>
       <span className="projection-ratings">
-        {!officialOnly && <span>İTÜ {entry.itu ?? "—"}</span>}
+        {!officialOnly && (
+          <span>
+            {brandPrefix} {entry.itu ?? "—"}
+          </span>
+        )}
         <span>
           {entry.officialType} {entry.official ?? "—"}
         </span>
@@ -68,6 +75,7 @@ export default function Projection({
   lastChecked: Date | null;
   onRefresh: () => void;
 }) {
+  const club = useClub();
   const gridRef = useRef<HTMLDivElement>(null);
   const [grid, setGrid] = useState({
     width: 0,
@@ -303,6 +311,7 @@ export default function Projection({
                     entry={byId.get(g.white)!}
                     fontSize={fitName(g.white)}
                     officialOnly={t?.countsRating === false}
+                    brandPrefix={club.brandPrefix}
                   />
                   <span
                     className={`projection-result ${g.result ? "has-result" : ""}`}
@@ -316,6 +325,7 @@ export default function Projection({
                       entry={byId.get(g.black)!}
                       fontSize={fitName(g.black)}
                       officialOnly={t?.countsRating === false}
+                      brandPrefix={club.brandPrefix}
                     />
                   ) : (
                     <div className="projection-bye">Tur atladı</div>

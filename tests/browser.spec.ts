@@ -5,7 +5,7 @@ test("Turkish website: login, registry, event, pairing, results, finish, next-ev
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto("/");
+  await page.goto("/itu");
   await expect(
     page.getByRole("heading", { name: "Genel bakış", exact: true }),
   ).toBeVisible();
@@ -139,7 +139,7 @@ test("Turkish website: login, registry, event, pairing, results, finish, next-ev
     expect(e.seed).toBe(
       final.state.players.find((p: { id: string }) => p.id === e.playerId).itu,
     );
-  await page.goto("/#home");
+  await page.goto("/itu#home");
   await page.reload();
   await expect(
     page.getByRole("heading", { name: "Genel bakış", exact: true }),
@@ -192,7 +192,7 @@ test("Turkish website: login, registry, event, pairing, results, finish, next-ev
   ).toBeTruthy();
   await page.getByRole("button", { name: "Koyu tema" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.goto("/#settings");
+  await page.goto("/itu#settings");
   await expect(
     page.getByRole("heading", { name: "Kulüp ayarları", exact: true }),
   ).toBeVisible();
@@ -313,7 +313,7 @@ test("developer sandbox: full tournament, reset and exit leave actual club data 
   });
   const before = await (await real.get("/api/backup")).json();
   const club = await (await real.get("/api/state")).json();
-  await page.goto("/#settings");
+  await page.goto("/itu#settings");
   await page.getByRole("button", { name: "Deneme alanını aç" }).click();
   await expect(
     page.getByRole("region", { name: "Deneme ortamı" }),
@@ -487,7 +487,7 @@ test("player archive and delete from the roster UI", async ({ page }) => {
       })
     ).ok(),
   ).toBeTruthy();
-  await page.goto("/#players");
+  await page.goto("/itu#players");
   await page.getByRole("button", { name: "Arşiv Testi arşivle" }).click();
   // Archived players leave the default roster but stay recoverable.
   await expect(
@@ -516,11 +516,11 @@ test("player archive and delete from the roster UI", async ({ page }) => {
 });
 
 test("failed initial data load shows a retry instead of an empty club", async ({ page }) => {
-  await page.route("**/api/state", (route) => route.abort());
-  await page.goto("/");
+  await page.route("**/api/clubs/itu/state", (route) => route.abort());
+  await page.goto("/itu");
   await expect(page.getByRole("heading", { name: "Siteye bağlanılamadı" })).toBeVisible();
   await expect(page.getByText("Henüz turnuva yok")).toHaveCount(0);
-  await page.unroute("**/api/state");
+  await page.unroute("**/api/clubs/itu/state");
   await page.getByRole("button", { name: "Tekrar dene", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Genel bakış", exact: true })).toBeVisible();
 });

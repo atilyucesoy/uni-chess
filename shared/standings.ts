@@ -1,7 +1,10 @@
 import {
   F1,
+  effectiveRating,
   scoreOf,
   tournamentFormat,
+  type Player,
+  type RatingChange,
   type Tournament,
   type Standing,
   type PublicState,
@@ -285,6 +288,8 @@ function knockoutStandings(t: Tournament): Standing[] {
       eliminated: info.eliminated,
       matchWins: wins.get(e.playerId) ?? 0,
       matchLosses: losses.get(e.playerId) ?? 0,
+      guest: e.guest,
+      affiliation: e.affiliation,
       _tier: info.tier,
     };
   });
@@ -404,6 +409,8 @@ function roundRobinStandings(t: Tournament): Standing[] {
     officialType: e.officialType,
     matchWins: wins.get(e.playerId) ?? 0,
     matchLosses: losses.get(e.playerId) ?? 0,
+    guest: e.guest,
+    affiliation: e.affiliation,
     _de: directScore.get(e.playerId) ?? 0,
   }));
 
@@ -532,6 +539,8 @@ export function standings(t: Tournament): Standing[] {
       itu: e.itu,
       official: e.official,
       officialType: e.officialType,
+      guest: e.guest,
+      affiliation: e.affiliation,
     };
   });
   const equal = (a: Standing, b: Standing) =>
@@ -572,23 +581,33 @@ export function championship(state: PublicState, semester: string) {
       places: number[];
     }
   >();
+  const playerById = new Map(state.players.map((p) => [p.id, p]));
+  const isGuest = (playerId: string, entryGuest?: boolean) => {
+    const p = playerById.get(playerId);
+    return p ? Boolean(p.guest) : Boolean(entryGuest);
+  };
   for (const t of state.tournaments.filter(
     (t) => t.status === "finished" && t.countsPoints && t.semester === semester,
   )) {
     const table = standings(t);
+    const eligible = table.filter((r) => !isGuest(r.playerId, r.guest));
     const isKnockout = tournamentFormat(t) === "knockout";
-    table.forEach((r, i) => {
+    eligible.forEach((r, i) => {
       const row = totals.get(r.playerId) ?? {
         playerId: r.playerId,
-        name: state.players.find((p) => p.id === r.playerId)?.name ?? r.name,
+        name: playerById.get(r.playerId)?.name ?? r.name,
         points: 0,
         events: 0,
         wins: 0,
         places: [],
       };
+      const eligibleRank =
+        isKnockout && r.tied
+          ? eligible.findIndex((x) => x.rank === r.rank) + 1
+          : i + 1;
       if (isKnockout && r.tied) {
-        const start = r.rank - 1;
-        const groupSize = table.filter((x) => x.rank === r.rank).length;
+        const start = eligibleRank - 1;
+        const groupSize = eligible.filter((x) => x.rank === r.rank).length;
         let sum = 0;
         for (let k = start; k < start + groupSize; k++) sum += F1[k] ?? 0;
         row.points += Math.round((sum / groupSize) * 10) / 10;
@@ -596,8 +615,8 @@ export function championship(state: PublicState, semester: string) {
         row.points += F1[i] ?? 0;
       }
       row.events++;
-      row.wins += r.rank === 1 && !r.tied ? 1 : 0;
-      row.places.push(r.rank);
+      row.wins += eligibleRank === 1 && !(isKnockout && r.tied) ? 1 : 0;
+      row.places.push(eligibleRank);
       totals.set(r.playerId, row);
     });
   }
@@ -622,4 +641,87 @@ export function championship(state: PublicState, semester: string) {
     rank: rows.findIndex((x) => compare(x, row) === 0) + 1,
     tied: rows.some((x, j) => i !== j && compare(x, row) === 0),
   }));
+}
+
+export interface PlayerLeaderboardMovement {
+  rank: number;
+  previousRank: number | null;
+  rankDelta: number | null;
+  lastTournamentName: string | null;
+  lastChange: RatingChange | null;
+  isInitialUnrated: boolean;
+}
+
+// Computes each active player's current leaderboard rank, rank change relative
+// to right before the most recently finalized rated tournament, and their
+// rating delta from that tournament.
+export function playerLeaderboardMovements(
+  state: PublicState,
+): Map<string, PlayerLeaderboardMovement> {
+  const active = state.players.filter((p) => !p.archivedAt);
+  const currentOrder = [...active].sort(
+    (a, b) =>
+      effectiveRating(b, state.policy.reference) -
+        effectiveRating(a, state.policy.reference) ||
+      a.name.localeCompare(b.name, "tr"),
+  );
+
+  const latestRated = [...state.tournaments]
+    .filter((t) => t.status === "finished" && t.countsRating && t.finalizedAt)
+    .sort((a, b) => b.finalizedAt!.localeCompare(a.finalizedAt!))[0];
+
+  const changeById = new Map<string, RatingChange>(
+    (latestRated?.ratingChanges ?? []).map((c) => [c.playerId, c]),
+  );
+  const entryById = new Map(
+    (latestRated?.entries ?? []).map((e) => [e.playerId, e]),
+  );
+
+  const prevRankById = new Map<string, number>();
+  if (latestRated) {
+    const prevPool = active.filter(
+      (p) =>
+        changeById.has(p.id) ||
+        entryById.has(p.id) ||
+        p.createdAt <= latestRated.finalizedAt!,
+    );
+    const prevRatingOf = (p: Player) => {
+      const c = changeById.get(p.id);
+      const prevItu = c ? c.before : p.itu;
+      const official = entryById.get(p.id)?.official ?? p.official;
+      return effectiveRating(
+        { itu: prevItu, official },
+        state.policy.reference,
+      );
+    };
+    const prevOrder = [...prevPool].sort(
+      (a, b) =>
+        prevRatingOf(b) - prevRatingOf(a) || a.name.localeCompare(b.name, "tr"),
+    );
+    prevOrder.forEach((p, idx) => prevRankById.set(p.id, idx + 1));
+  }
+
+  const out = new Map<string, PlayerLeaderboardMovement>();
+  currentOrder.forEach((p, idx) => {
+    const rank = idx + 1;
+    const previousRank = prevRankById.get(p.id) ?? null;
+    const rankDelta = previousRank !== null ? previousRank - rank : null;
+    const lastChange = changeById.get(p.id) ?? null;
+    const entry = entryById.get(p.id);
+    const isInitialUnrated = Boolean(
+      lastChange &&
+        lastChange.before === null &&
+        lastChange.after !== null &&
+        (entry?.official ?? p.official) === null,
+    );
+    out.set(p.id, {
+      rank,
+      previousRank,
+      rankDelta,
+      lastTournamentName: latestRated?.name ?? null,
+      lastChange,
+      isInitialUnrated,
+    });
+  });
+  return out;
 }

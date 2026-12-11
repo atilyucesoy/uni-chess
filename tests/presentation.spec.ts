@@ -8,7 +8,7 @@ test("semester administration, archived selection and brown-only light/dark pers
     data: { username: "testowner", password: "test-password-12345" },
   });
   const before = await (await page.request.get("/api/state")).json();
-  await page.goto("/#settings");
+  await page.goto("/itu#settings");
   await page.getByText("Yeni dönem oluştur", { exact: true }).click();
   await page.getByLabel("Dönem adı", { exact: true }).fill("2026–2027 Bahar");
   await page
@@ -18,7 +18,7 @@ test("semester administration, archived selection and brown-only light/dark pers
   const after = await (await page.request.get("/api/state")).json();
   expect(after.state.tournaments).toEqual(before.state.tournaments);
   expect(after.state.players).toEqual(before.state.players);
-  await expect(page.getByLabel("Renk teması")).toHaveCount(0);
+  await expect(page.getByLabel("Renk teması")).toHaveValue("brown");
   await expect(
     page.getByRole("button", { name: "Yeşil", exact: true }),
   ).toHaveCount(0);
@@ -32,12 +32,12 @@ test("semester administration, archived selection and brown-only light/dark pers
   ).toBeNull();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.getByRole("button", { name: "Açık tema" }).click();
-  await page.goto("/#championship");
+  await page.goto("/itu#championship");
   await page
     .getByLabel("Dönem seç", { exact: true })
     .selectOption(before.state.activeSemester);
   await expect(page.locator(".season-chip")).toHaveText("2026–2027 Bahar");
-  await page.goto("/#tournaments");
+  await page.goto("/itu#tournaments");
   await page.getByRole("button", { name: "Yeni turnuva", exact: true }).click();
   await expect(
     page.getByRole("dialog").getByLabel("Dönem", { exact: true }),
@@ -95,7 +95,7 @@ test("40-player projection fits 1080p, is read-only for spectators and follows t
   await act("round.generate", { tournamentId: t.id });
   await page.clock.install();
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.goto(`/#projection/${t.id}`);
+  await page.goto(`/itu#projection/${t.id}`);
   await expect(page.locator(".projection-game")).toHaveCount(20);
   await expect(page.locator(".projection-title p")).toContainText(
     "1. tur eşlendirmeleri",

@@ -95,13 +95,18 @@ export class MemorySandboxStore implements Store {
 export class SandboxRegistry {
   private sessions = new Map<
     string,
-    { managerId: string; expires: number; store: MemorySandboxStore }
+    {
+      managerId: string;
+      clubSlug: string;
+      expires: number;
+      store: MemorySandboxStore;
+    }
   >();
   constructor(
     private now: () => number = Date.now,
     private ttl = 4 * 60 * 60_000,
   ) {}
-  create(managerId: string, seed: SandboxSeed) {
+  create(managerId: string, seed: SandboxSeed, clubSlug = "itu") {
     this.cleanup();
     if (this.sessions.size >= 20)
       throw new Error(
@@ -111,19 +116,26 @@ export class SandboxRegistry {
     const store = new MemorySandboxStore(seed);
     this.sessions.set(token, {
       managerId,
+      clubSlug,
       expires: this.now() + this.ttl,
       store,
     });
     return token;
   }
-  resolve(token: string, managerId: string) {
+  resolve(token: string, managerId: string, clubSlug = "itu") {
     this.cleanup();
     const session = this.sessions.get(token);
-    return session?.managerId === managerId ? session.store : null;
+    return session?.managerId === managerId && session.clubSlug === clubSlug
+      ? session.store
+      : null;
   }
-  drop(token: string, managerId: string) {
+  drop(token: string, managerId: string, clubSlug?: string) {
     const session = this.sessions.get(token);
-    if (session?.managerId !== managerId) return;
+    if (
+      session?.managerId !== managerId ||
+      (clubSlug && session.clubSlug !== clubSlug)
+    )
+      return;
     session.store.dispose();
     this.sessions.delete(token);
   }
@@ -137,11 +149,17 @@ export class SandboxRegistry {
   }
 }
 
+export const SANDBOX_COOKIE = "unichess_sandbox";
+export const LEGACY_SANDBOX_COOKIE = "itu_sandbox";
+
 export function sandboxToken(cookie: string | undefined) {
-  const value = cookie
-    ?.split(";")
-    .map((x) => x.trim())
-    .find((x) => x.startsWith("itu_sandbox="))
-    ?.slice(12);
+  const pairs = cookie?.split(";").map((x) => x.trim()) ?? [];
+  const value =
+    pairs
+      .find((x) => x.startsWith(`${SANDBOX_COOKIE}=`))
+      ?.slice(SANDBOX_COOKIE.length + 1) ??
+    pairs
+      .find((x) => x.startsWith(`${LEGACY_SANDBOX_COOKIE}=`))
+      ?.slice(LEGACY_SANDBOX_COOKIE.length + 1);
   return value && /^[a-f0-9]{64}$/.test(value) ? value : null;
 }

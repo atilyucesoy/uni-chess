@@ -24,6 +24,8 @@ export const backupSchema = z
           games: z.number().int().nonnegative(),
           createdAt: z.iso.datetime(),
           archivedAt: z.iso.datetime().optional(),
+          guest: z.boolean().optional(),
+          affiliation: z.string().max(40).optional(),
         }),
       ),
       managers: z
@@ -34,6 +36,7 @@ export const backupSchema = z
             name: z.string(),
             role: z.enum(["owner", "organizer"]),
             passwordHash: z.string().regex(/^[0-9a-f]{32}:[0-9a-f]{128}$/),
+            isSuperadmin: z.boolean().optional(),
           }),
         )
         .min(1),
@@ -87,6 +90,8 @@ export const backupSchema = z
               number: z.number().int().nonnegative(),
               withdrawn: z.boolean(),
               joinedRound: z.number().int().min(1).max(15).optional(),
+              guest: z.boolean().optional(),
+              affiliation: z.string().max(40).optional(),
             }),
           ),
           rounds: z.array(

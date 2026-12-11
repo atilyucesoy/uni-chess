@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Plus } from "lucide-react";
 import type { PublicState } from "../../shared/types";
+import { useClub } from "../lib/club";
 
 export default function SemesterSettings({
   state,
@@ -11,13 +12,14 @@ export default function SemesterSettings({
   owner: boolean;
   action: (name: string, payload: object, success?: string) => Promise<boolean>;
 }) {
+  const club = useClub();
   const [saving, setSaving] = useState(false);
   return (
     <section className="card padded semester-settings">
       <h2>Dönemler</h2>
       <p className="muted">
         Yeni turnuvalar varsayılan olarak aktif döneme bağlanır. Dönem değişimi
-        eski turnuvaları, puanları veya İTÜ Elo'yu değiştirmez.
+        eski turnuvaları, puanları veya {club.ratingLabel} değerlerini değiştirmez.
       </p>
       <form
         onSubmit={async (e) => {

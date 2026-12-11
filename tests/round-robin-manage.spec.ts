@@ -45,7 +45,7 @@ test("Round-Robin crosstable & fixture, player profile per-game Elo breakdown, r
     expect(res.ok()).toBeTruthy();
   }
 
-  await page.goto("/#tournaments");
+  await page.goto("/itu#tournaments");
   await page.getByRole("button", { name: "Yeni turnuva", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("radio", { name: /Döner \(Round-Robin\)/ }).click();

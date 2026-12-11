@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
 import type { Policy } from "../../shared/types";
+import { useClub } from "../lib/club";
 
 export default function RatingPolicyForm({
   policy,
@@ -11,6 +12,7 @@ export default function RatingPolicyForm({
   owner: boolean;
   onSave: (policy: Policy) => Promise<boolean>;
 }) {
+  const club = useClub();
   const [saving, setSaving] = useState(false);
   const [method, setMethod] = useState(policy.initialMethod);
   const [reference, setReference] = useState(String(policy.reference));
@@ -42,9 +44,9 @@ export default function RatingPolicyForm({
     >
       <fieldset disabled={!owner || saving}>
         <label className="field">
-          <span>Derecesiz oyuncunun ilk İTÜ Elo’su</span>
+          <span>Derecesiz oyuncunun ilk {club.ratingLabel}’su</span>
           <select
-            aria-label="Derecesiz oyuncunun ilk İTÜ Elo’su"
+            aria-label={`Derecesiz oyuncunun ilk ${club.ratingLabel}’su`}
             name="initialMethod"
             value={method}
             onChange={(e) =>
@@ -69,7 +71,7 @@ export default function RatingPolicyForm({
               onChange={(e) => setCapValue(e.target.value)}
             />
             <small>
-              Örneğin 1900. Yalnız resmî ve İTÜ ratingi olmayan oyuncunun ilk
+              Örneğin 1900. Yalnız resmî ve {club.ratingLabel} kaydı olmayan oyuncunun ilk
               ratingine uygulanır; sonraki gelişimini sınırlamaz. Yüksek bir
               sınır için 3000 gibi bir değer belirleyebilirsiniz.
             </small>

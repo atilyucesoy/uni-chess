@@ -1,3 +1,90 @@
+export type ClubPalette = "brown" | "crimson" | "navy" | "forest";
+export interface ClubAccessPolicy {
+  visibility: "public" | "email-verified";
+  allowedEmailDomains?: string[];
+}
+export interface ClubConfig {
+  slug: string;
+  name: string;
+  shortName: string;
+  brandPrefix: string;
+  brandAccent: string;
+  ratingLabel: string;
+  gpLabel: string;
+  logoUrl: string;
+  palette: ClubPalette;
+  accessPolicy?: ClubAccessPolicy;
+}
+export interface MemberIdentity {
+  id: string;
+  email: string;
+  clubSlug: string;
+  verifiedAt: string;
+}
+export const DEFAULT_ITU_CLUB: ClubConfig = {
+  slug: "itu",
+  name: "İTÜ Satranç Kulübü",
+  shortName: "İTÜ Satranç",
+  brandPrefix: "İTÜ",
+  brandAccent: "SATRANÇ",
+  ratingLabel: "İTÜ Elo",
+  gpLabel: "İTÜ Grand Prix",
+  logoUrl: "/club-logo-gold.png",
+  palette: "brown",
+  accessPolicy: { visibility: "public" },
+};
+export const DEFAULT_HACETTEPE_CLUB: ClubConfig = {
+  slug: "hacettepe",
+  name: "Hacettepe Satranç Topluluğu",
+  shortName: "Hacettepe Satranç",
+  brandPrefix: "HACETTEPE",
+  brandAccent: "SATRANÇ",
+  ratingLabel: "Hacettepe Elo",
+  gpLabel: "Hacettepe Grand Prix",
+  logoUrl: "/clubs/hacettepe-logo.png",
+  palette: "crimson",
+  accessPolicy: { visibility: "public" },
+};
+export const DEFAULT_BOGAZICI_CLUB: ClubConfig = {
+  slug: "bogazici",
+  name: "Boğaziçi Satranç Kulübü",
+  shortName: "Boğaziçi Satranç",
+  brandPrefix: "BOĞAZİÇİ",
+  brandAccent: "SATRANÇ",
+  ratingLabel: "Boğaziçi Elo",
+  gpLabel: "Boğaziçi Grand Prix",
+  logoUrl: "/clubs/default-crest.svg",
+  palette: "navy",
+  accessPolicy: { visibility: "public" },
+};
+export function defaultClubConfig(
+  slug: string,
+  overrides: Partial<ClubConfig> = {},
+): ClubConfig {
+  const cleanSlug = slug.trim().toLowerCase();
+  if (cleanSlug === "itu") return { ...DEFAULT_ITU_CLUB, ...overrides, slug: "itu" };
+  if (cleanSlug === "hacettepe")
+    return { ...DEFAULT_HACETTEPE_CLUB, ...overrides, slug: "hacettepe" };
+  if (cleanSlug === "bogazici")
+    return { ...DEFAULT_BOGAZICI_CLUB, ...overrides, slug: "bogazici" };
+  const label = cleanSlug
+    .split("-")
+    .map((part) => (part ? part[0].toLocaleUpperCase("tr") + part.slice(1) : ""))
+    .join(" ");
+  return {
+    slug: cleanSlug,
+    name: `${label} Satranç Kulübü`,
+    shortName: `${label} Satranç`,
+    brandPrefix: label.toLocaleUpperCase("tr"),
+    brandAccent: "SATRANÇ",
+    ratingLabel: `${label} Elo`,
+    gpLabel: `${label} Grand Prix`,
+    logoUrl: "/clubs/default-crest.svg",
+    palette: "forest",
+    accessPolicy: { visibility: "public" },
+    ...overrides,
+  };
+}
 export interface Policy {
   reference: number;
   initialMethod: "performance" | "seed";
@@ -57,6 +144,10 @@ export interface Player {
   // Archived players stay in every historical record and profile, but are no
   // longer offered when picking participants. Absent = active.
   archivedAt?: string;
+  // Guest players earn club Elo normally but are automatically excluded from
+  // semester Grand Prix standings.
+  guest?: boolean;
+  affiliation?: string;
 }
 export interface Entry {
   playerId: string;
@@ -69,6 +160,8 @@ export interface Entry {
   withdrawn: boolean;
   // First round this participant may be paired in; absent on legacy entries = 1.
   joinedRound?: number;
+  guest?: boolean;
+  affiliation?: string;
 }
 export interface Game {
   board: number;
@@ -141,6 +234,8 @@ export interface Standing {
   eliminated?: boolean;
   matchWins?: number;
   matchLosses?: number;
+  guest?: boolean;
+  affiliation?: string;
 }
 export interface Audit {
   at: string;
@@ -169,6 +264,7 @@ export interface Manager {
   name: string;
   role: "owner" | "organizer";
   passwordHash: string;
+  isSuperadmin?: boolean;
 }
 export interface State extends PublicState {
   managers: Manager[];
@@ -177,11 +273,16 @@ export interface Snapshot {
   revision: number;
   state: State;
 }
+export interface ClubSnapshot extends Snapshot {
+  club: ClubConfig;
+}
 export interface SessionUser {
   id: string;
   name: string;
   username: string;
   role: "owner" | "organizer";
+  clubSlug?: string;
+  isSuperadmin?: boolean;
 }
 export function emptyState(): State {
   const semester = suggestedSemester();

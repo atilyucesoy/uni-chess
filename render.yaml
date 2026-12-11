@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: itu-satranc
+    name: uni-chess
     runtime: node
     plan: free
     buildCommand: npm ci && npm run engine:install && npm run build

@@ -7,7 +7,7 @@ test("owner can save conditional rating settings without rewriting event history
     data: { username: "testowner", password: "test-password-12345" },
   });
   const before = await (await page.request.get("/api/state")).json();
-  await page.goto("/#settings");
+  await page.goto("/itu#settings");
   const method = page.getByLabel("Derecesiz oyuncunun ilk İTÜ Elo’su", {
     exact: true,
   });
@@ -122,7 +122,7 @@ test("draft inline player creation preserves unsaved selections and copying a ro
   const t = snap.state.tournaments.find(
     (t: { name: string }) => t.name === "New inline roster",
   );
-  await page.goto(`/#tournament/${t.id}`);
+  await page.goto(`/itu#tournament/${t.id}`);
   await page
     .getByRole("button", { name: "Son turnuvadan al", exact: true })
     .click();
